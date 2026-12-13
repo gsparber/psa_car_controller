@@ -111,6 +111,12 @@ class TestUnit(unittest.TestCase):
         assert model.battery_power == 73
         assert CarModelRepository().find_model_by_name("E-3008 GT").reg == "VR3KCZKZXT"
 
+    def test_car_model_c5_aircross_ii_phev(self):
+        # upstream #1320: was unknown, its 3008 sibling VR3KBDGK9S is of Peugeot
+        model = CarModelRepository().find_model_by_vin("VR7KBDGK6S1234567")
+        self.assertEqual("C5 Aircross II Plug-in Hybrid 195ch-225ch", model.name)
+        self.assertEqual((17.8, 55), (model.battery_power, model.fuel_capacity))
+
     def test_car_model_without_its_check_digit(self):
         # #1309: a Peugeot e-3008 73 kWh VR3KCZKZ9S, the list only has other 9th letters of it
         model = CarModelRepository().find_model_by_vin("VR3KCZKZ9S1234567")
@@ -392,8 +398,8 @@ class TestUnit(unittest.TestCase):
             return model.reg[5:8]
 
         models = CarModelRepository().models
-        # 154 with the e-Expert of #1310, 155 with the Grandland PHEV of #1188
-        self.assertEqual(len(models), 155)
+        # 154 with the e-Expert of #1310, 155 with the Grandland PHEV of #1188, 156 with the C5 Aircross II of #1320
+        self.assertEqual(len(models), 156)
         corrected = []
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "cars.json")
