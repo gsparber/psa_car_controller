@@ -24,6 +24,7 @@ CONFIRMED = "confirmed"  # the status after the stop says the car doesn't charge
 UNCONFIRMED = "unconfirmed"  # the status after the stop says nothing, the next refreshes decide
 RETRYING = "retrying"  # still charging after the stop, it was sent again
 GAVE_UP = "gave_up"  # still charging after MAX_STOP_ATTEMPTS stops
+NOT_SENT = "not_sent"  # the stop couldn't be published (no MQTT connection, no remote token)
 REASON_LIMIT = "limit"
 REASON_STOP_HOUR = "stop_hour"
 
@@ -168,10 +169,25 @@ class ChargeControl:
         return {"correlation_id": last["correlation_id"], "status": last["status"], "pending": last["pending"],
                 "error": last["error"], "sent_at": datetime.fromtimestamp(last["sent_at"], UTC).isoformat()}
 
-    def control_charge_with_ack(self, charge: bool, reason=None):
-        self.psacc.remote_client.charge_now(self.vin, charge)
+    def _send_charge_now(self, charge: bool, reason=None) -> bool:
+        """charge_now, counted as an attempt. False when it couldn't be sent: no MQTT connection or remote token,
+        the late retry sends it again."""
+        sent = self.psacc.remote_client.charge_now(self.vin, charge)
         self.retry_count += 1
         self._last_stop_at = datetime.now(UTC)
+        if sent is False:
+            action = "start" if charge else "stop"
+            logger.error("Can't send the %s of the charge of %s (attempt %d)", action, self.vin, self.retry_count)
+            if not charge:
+                self._set_state(NOT_SENT, reason, f"The stop ({self._reason_text(reason)}) couldn't be sent, attempt "
+                                f"{self.retry_count}: no connection to the car, it is tried again",
+                                level=logging.ERROR)
+            return False
+        return True
+
+    def control_charge_with_ack(self, charge: bool, reason=None):
+        if not self._send_charge_now(charge, reason):
+            return False
         if not charge:
             self._set_state(WAITING, reason, f"Stop sent ({self._reason_text(reason)}), attempt {self.retry_count}: "
                             f"checking in {ChargeControl.MQTT_TIMEOUT} s if the car stopped")
@@ -191,9 +207,8 @@ class ChargeControl:
             logger.warning("Car state isn't compatible with charging %s", status)
         if (status == INPROGRESS) != charge:
             logger.warning("retry to control the charge of %s", self.vin)
-            self.psacc.remote_client.charge_now(self.vin, charge)
-            self.retry_count += 1
-            self._last_stop_at = datetime.now(UTC)
+            if not self._send_charge_now(charge):
+                return False
             if not charge:
                 self._set_state(RETRYING, message=f"Still charging after the stop, sent again (attempt "
                                 f"{self.retry_count})", level=logging.WARNING)
@@ -486,8 +501,7 @@ class ChargeControl:
             elif status == STOPPED and has_threshold and hit_threshold and self.__is_approaching_scheduled_time(now):
                 logger.info("Approaching scheduled charging time, but should not charge. Postponing charge hour!")
                 self.force_update(vehicle_status)
-                hour = now.hour - 1 if now.hour > 0 else 23
-                self.psacc.remote_client.change_charge_hour(self.vin, hour, 0)
+                self._postpone_charge_hour(now)
             elif status is None or (outdated and mqtt_charging_status(vehicle_status) is None):
                 # with a state from mqtt, newer than the outdated status and not a charge: it isn't unknown
                 self._stop_if_state_unknown(vehicle_status, has_threshold and hit_threshold, now)
@@ -501,6 +515,14 @@ class ChargeControl:
             logger.exception("Probably can't retrieve all information from API:")
         except BaseException:
             logger.exception("Charge control:")
+
+    def _postpone_charge_hour(self, now):
+        """The delayed charge starts soon but the limit is reached: the charge hour goes an hour back."""
+        hour = now.hour - 1 if now.hour > 0 else 23
+        if self.psacc.remote_client.change_charge_hour(self.vin, hour, 0) is False:
+            logger.error("Can't send the new charge hour of %s, the car may start charging", self.vin)
+            events.record(events.CHARGE_CONTROL, "The charge hour couldn't be postponed: not sent",
+                          vin=self.vin, level=logging.ERROR)
 
     def _follow_charge(self, vehicle_status, has_threshold):
         """A new status of the charge: keep its level, the estimated level when it's on (else None)."""
@@ -555,7 +577,7 @@ class ChargeControl:
         """The car doesn't charge anymore: a stop that couldn't be confirmed is now, a charge that ended on its own
         is noted."""
         phase = (self._state or {}).get("phase")
-        if phase in (WAITING, UNCONFIRMED, RETRYING, GAVE_UP):
+        if phase in (WAITING, UNCONFIRMED, RETRYING, GAVE_UP, NOT_SENT):
             self._set_state(CONFIRMED, message=f"Charge stopped, battery {level} % (status {status})")
         elif phase == WATCHING:
             events.record(events.CHARGE_CONTROL, "Charge ended before the automatic stop: battery %s %% (status %s)",

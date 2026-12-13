@@ -129,6 +129,7 @@ AUTO_STOP_PHASES = {
     "unconfirmed": ("bi-question-circle", "text-warning", "Stop sent, not confirmed yet"),
     "retrying": ("bi-arrow-repeat", "text-warning", "Still charging, stop sent again"),
     "gave_up": ("bi-exclamation-triangle", "text-danger", "Automatic stop failed"),
+    "not_sent": ("bi-wifi-off", "text-danger", "Stop not sent, tried again"),
 }
 # a stop is shown this long after it was confirmed
 CONFIRMED_SHOWN_FOR = 6 * 3600
