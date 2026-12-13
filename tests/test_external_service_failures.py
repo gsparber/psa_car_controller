@@ -14,6 +14,7 @@ from psa_car_controller.psa.setup.app_decoder import InitialSetup
 from psa_car_controller.psacc.application.abrp import Abrp, RETRY_DELAY_IN_S
 from psa_car_controller.psacc.application.ecomix import Ecomix
 from psa_car_controller.psacc.application.psa_client import PSAClient
+from psa_car_controller.psacc.utils import utils as psacc_utils
 from psa_car_controller.psacc.utils.utils import get_temp
 
 TOKEN = "fake-abrp-token-1234567890"
@@ -199,6 +200,8 @@ class TestOtherServices(LogCapture):
         super().setUp()
         Ecomix._failed_at.clear()  # pylint: disable=protected-access
         Ecomix._cache.clear()  # pylint: disable=protected-access
+        psacc_utils.reset_weather_backoff()
+        self.addCleanup(psacc_utils.reset_weather_backoff)
         self.addCleanup(setattr, Ecomix, "co2_signal_key", Ecomix.co2_signal_key)
         Ecomix.co2_signal_key = TOKEN
 
@@ -209,10 +212,37 @@ class TestOtherServices(LogCapture):
         self.assert_no_leak()
 
     def test_weather_answer_that_isnt_json(self):
-        answer = MagicMock()
+        answer = MagicMock(status_code=200)
         answer.json.side_effect = ValueError("no json")
         with patch("psa_car_controller.psacc.utils.utils.requests.get", return_value=answer):
             self.assertIsNone(get_temp(str(LATITUDE), str(LONGITUDE), OWM_KEY))
+
+    def test_weather_isnt_asked_again_right_away(self):
+        get = "psa_car_controller.psacc.utils.utils.requests.get"
+        clock = "psa_car_controller.psacc.utils.utils.time.monotonic"
+        with patch(get, side_effect=requests.ConnectionError("down")) as down, patch(clock, return_value=1000.0):
+            self.assertIsNone(get_temp(str(LATITUDE), str(LONGITUDE), OWM_KEY))
+            self.assertIsNone(get_temp(str(LATITUDE), str(LONGITUDE), OWM_KEY))
+        self.assertEqual(1, down.call_count)
+        answer = MagicMock(status_code=200)
+        answer.json.return_value = {"current": {"temp": 12.5}}
+        with patch(get, return_value=answer), patch(clock, return_value=1000.0 + psacc_utils.WEATHER_RETRY_DELAY_IN_S):
+            self.assertEqual(12.5, get_temp(str(LATITUDE), str(LONGITUDE), OWM_KEY))
+
+    def test_weather_backs_off_longer_up_to_an_hour(self):
+        answer = MagicMock(status_code=401)
+        now = 1000.0
+        delays = []
+        with patch("psa_car_controller.psacc.utils.utils.requests.get", return_value=answer) as get:
+            for _ in range(6):
+                with patch("psa_car_controller.psacc.utils.utils.time.monotonic", return_value=now):
+                    self.assertIsNone(get_temp(str(LATITUDE), str(LONGITUDE), OWM_KEY))
+                delays.append(psacc_utils._weather["delay"])  # pylint: disable=protected-access
+                now = psacc_utils._weather["retry_at"]  # pylint: disable=protected-access
+        self.assertEqual(6, get.call_count)
+        self.assertEqual([300, 600, 1200, 2400, 3600, 3600], delays)
+        self.assertIn("Bad answer from openweathermap (HTTP 401)", self.log.getvalue())
+        self.assertNotIn("Traceback", self.log.getvalue())
 
     def test_co2_signal_unreachable_isnt_asked_again_right_away(self):
         with patch("psa_car_controller.psacc.application.ecomix.requests.get",

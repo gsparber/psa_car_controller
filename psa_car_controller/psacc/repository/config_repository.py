@@ -13,7 +13,7 @@ from typing import Any, List, Optional
 from psa_car_controller.common import language
 from psa_car_controller.common.utils import atomic_write
 from psa_car_controller.psacc.application.battery_charge_curve import BatteryChargeCurve
-from psa_car_controller.psacc.model.charge import Charge
+from psa_car_controller.psacc.model.charge import Charge, ChargingMode
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +185,7 @@ class ElectricityPriceConfig(SectionConfig):
         return res
 
     def get_price(self, charge: Charge, battery_charge_curves: List[BatteryChargeCurve]):
-        if charge.charging_mode.DC and self.dc_charge_price:
+        if charge.charging_mode == ChargingMode.DC and self.dc_charge_price:
             return self._get_dc_charge_price(charge, battery_charge_curves)
         return self._get_ac_charge_price(charge.start_at, charge.stop_at, charge.kw)
 

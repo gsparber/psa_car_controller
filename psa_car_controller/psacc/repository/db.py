@@ -260,7 +260,12 @@ class Database:
         # created battery table, then drop the old one.
         if conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='battery_old'").fetchone() is None:
             return False
-        conn.execute("INSERT INTO battery SELECT * FROM battery_old WHERE stop_at IS NULL OR stop_at > start_at;")
+        # by name: the new table can have more columns than the old one
+        old_columns = {row["name"] for row in conn.execute("PRAGMA table_info(battery_old)")}
+        columns = ",".join(row["name"] for row in conn.execute("PRAGMA table_info(battery)")
+                           if row["name"] in old_columns)
+        conn.execute(f"INSERT INTO battery({columns}) SELECT {columns} FROM battery_old "
+                     "WHERE stop_at IS NULL OR stop_at > start_at;")
         dropped = conn.execute("SELECT COUNT(*) FROM battery_old").fetchone()[0] - \
             conn.execute("SELECT COUNT(*) FROM battery").fetchone()[0]
         if dropped:

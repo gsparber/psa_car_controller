@@ -2,7 +2,8 @@
 
 From credentials_manager.py of https://github.com/antechrestos/OAuth2Client, by Benjamin Einaudi, under the
 Apache License 2.0, see oauth2_client_LICENSE.txt. Changes: only the token and request part is kept (no local
-redirect server, no other grants), the code is adapted to the linters of this project. The behaviour is the same.
+redirect server, no other grants), the code is adapted to the linters of this project, the token request has a
+timeout. The behaviour is the same otherwise.
 """
 import base64
 import logging
@@ -16,6 +17,7 @@ from requests import Response
 from urllib3.exceptions import InsecureRequestWarning
 
 _logger = logging.getLogger(__name__)
+TOKEN_TIMEOUT_IN_S = (10, 30)  # connect, read
 
 
 class OAuthError(Exception):
@@ -104,12 +106,14 @@ class CredentialManager:
             request_parameters["client_id"] = self.service_information.client_id
         else:
             headers['Authorization'] = self.service_information.authorization_header
-        # no timeout, as in the library: the same behaviour first, a timeout would be a change of its own
-        response = requests.post(self.service_information.token_service,  # pylint: disable=missing-timeout
+        # the library had none: a token endpoint that never answers held the refresh lock, and every request
+        # waiting for it, forever. A timeout is a RequestException, the refresh retries those
+        response = requests.post(self.service_information.token_service,
                                  data=request_parameters,
                                  headers=headers,
                                  proxies=self.proxies,
-                                 verify=self.service_information.verify)
+                                 verify=self.service_information.verify,
+                                 timeout=TOKEN_TIMEOUT_IN_S)
         if response.status_code != HTTPStatus.OK.value:
             CredentialManager._handle_bad_response(response)
         else:
