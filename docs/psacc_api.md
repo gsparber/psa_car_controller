@@ -63,6 +63,19 @@ These links will work only if PSACC is on your computer, if it isn't please repl
 
    409 `{"error": "..."}` when the command can't be sent (for example while the car's programs are unknown).
 
+   Read (GET) or save (POST) the four preconditioning programs:
+
+   ```
+   curl http://localhost:5000/preconditioning_program/YOURVIN
+   curl -X POST http://localhost:5000/preconditioning_program/YOURVIN \
+        -H "Content-Type: application/json" \
+        -d '{"program1": {"day": [1, 1, 1, 1, 1, 0, 0], "hour": 7, "minute": 30, "on": 1}, "program2": ..., "program3": ..., "program4": ...}'
+   ```
+
+   All four programs are required, `day` has one 0/1 value per weekday starting with Monday. Saving doesn't stop a
+   running preconditioning. The GET request returns the new programs once the car accepted them: a sleeping or
+   unreachable car drops the command, check its result with the `X-Correlation-Id` header (see command status below).
+
 9. Change charge hour (for example: set it to 22h30)
 
    http://localhost:5000/charge_hour?vin=YOURVIN&hour=22&minute=30

@@ -134,6 +134,9 @@ class RemoteClient:
         self.remoteCredentials: RemoteCredentials = remoteCredentials
         self.manager = manager
         self.precond_programs = {}
+        # correlation id of the last set_preconditioning_program() command, by vin: its programs are
+        # only taken over once the car accepted them
+        self._precond_program_requests = {}
         # vehicle events received on mqtt, by vin
         self.vehicle_events = {}
         self._vehicle_events_lock = threading.Lock()
@@ -233,6 +236,7 @@ class RemoteClient:
         try:
             self._handle_command_answer(command, name, return_code, reason)
         finally:
+            self._on_precond_answer(command)
             # after the handling, which can send the command again
             self._record_answer(command, return_code, reason)
             if command is not None:
@@ -282,6 +286,39 @@ class RemoteClient:
             self.commands.set_status(command, RETRIED, retried_as=retry.correlation_id)
             if not self.publish(retry):
                 self.commands.set_status(command, FAILED, error="remote token refresh failed")
+
+    def _on_precond_answer(self, command: Optional[RemoteCommand]):
+        """The car stores the programs of a ThermalPrecond command only when it accepts it."""
+        if command is None or command.name != "/ThermalPrecond":
+            return
+        if command.status == SUCCESS:
+            programs = (command.request.req_parameters or {}).get("programs")
+            if programs:
+                self._store_precond_programs(command.vin, programs)
+        elif command.final and command.status != RETRIED \
+                and self._precond_program_requests.get(command.vin) == command.correlation_id:
+            logger.warning("the car didn't take the new preconditioning programs: %s",
+                           command.error or command.status)
+
+    def _pending_precond_programs(self, vin):
+        """Programs of a set_preconditioning_program() command the car hasn't answered yet, else None."""
+        command = self.commands.get(self._precond_program_requests.get(vin))
+        while command is not None and command.status == RETRIED and command.retried_as:
+            command = self.commands.get(command.retried_as)
+        if command is None or command.final:
+            return None
+        return (command.request.req_parameters or {}).get("programs")
+
+    def _preconditioning_running(self, vin) -> bool:
+        """The car reports a running preconditioning: on the api, or in a newer mqtt event."""
+        car = self.vehicles_list.get_car_by_vin(vin)
+        if car is None or car.status is None:
+            return False
+        self.apply_mqtt_state(car)
+        try:
+            return car.status.preconditionning.air_conditioning.status == "Enabled"
+        except AttributeError:
+            return False
 
     def _notify_command(self, command: RemoteCommand):
         for callback in self.command_callbacks:
@@ -656,7 +693,8 @@ class RemoteClient:
             value = "activate"
         else:
             value = "deactivate"
-        programs = self._known_precond_programs(vin)
+        # programs just saved but not answered yet: the old ones would undo them
+        programs = self._pending_precond_programs(vin) or self._known_precond_programs(vin)
         if programs is None:
             # The command overwrites the programs stored in the car: sending the default (all unset)
             # ones would wipe the schedules set in the app (#1152). Wake the car up instead, its
@@ -707,17 +745,20 @@ class RemoteClient:
                 logger.exception("can't save the preconditioning programs of %s", vin)
 
     def set_preconditioning_program(self, vin, programs):
-        # Push the schedule to the car. "asap": "deactivate" updates the stored
-        # programs without starting an immediate preconditioning session. Record
-        # the programs locally only once the publish succeeds, so a command that
-        # never reaches the car (e.g. the remote token can't refresh) doesn't
-        # leave get_preconditioning_program reporting a schedule the car never
-        # received.
-        msg = self.mqtt_request(vin, {"asap": "deactivate", "programs": programs}, "/ThermalPrecond")
+        # Push the schedule to the car. The car only takes programs together with "asap": the current
+        # state is sent again, "deactivate" would stop a running preconditioning.
+        # The programs are recorded once the car accepted them (_on_precond_answer): a sleeping or
+        # unreachable car drops the command, and get_preconditioning_program mustn't report a
+        # schedule the car never received.
+        asap = "activate" if self._preconditioning_running(vin) else "deactivate"
+        msg = self.mqtt_request(vin, {"asap": asap, "programs": programs}, "/ThermalPrecond")
         logger.info("set_preconditioning_program: %s", msg)
+        # before publishing: the answer can arrive before publish() returns
+        previous = self._precond_program_requests.get(vin)
+        self._precond_program_requests[vin] = msg.correlation_id
         published = self.publish(msg)
-        if published:
-            self._store_precond_programs(vin, programs)
+        if not published:
+            self._precond_program_requests[vin] = previous
         return published
 
     def load_otp(self, force_new=False):
