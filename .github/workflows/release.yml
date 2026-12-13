@@ -117,6 +117,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             PSACC_BROWSER=${{ matrix.browser }}
+          # arm64 runs under QEMU here: the layers of the last release spare most of it
+          cache-from: type=gha,scope=release-${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.variant }}
       -
         name: Image digest
         run: echo ${{ steps.docker_build.outputs.digest }}
