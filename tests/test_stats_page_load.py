@@ -217,5 +217,83 @@ class TestWaitForTrips(StatsTest):
         self.assertTrue(views.DATA_READY)
 
 
+class TestTripsUpdateAfterChanges(StatsTest):
+    """The database calls request_trips_update after each change: once for many, not in the writing thread."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch.object(self.views, "TRIPS_UPDATE_DELAY", 0.05)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def join_loaders():
+        for thread in threading.enumerate():
+            if thread.name == "update_trips":
+                thread.join(5)
+
+    def test_burst_of_changes_loads_once(self):
+        views = self.views
+        with patch.object(views.Database, "add_altitude_to_db"), patch.object(views, "_load_trips") as load:
+            for _ in range(10):
+                views.request_trips_update()
+            load.assert_not_called()  # not in the thread that wrote
+            time.sleep(0.1)
+            self.join_loaders()
+        load.assert_called_once_with()
+
+    def test_later_change_loads_again(self):
+        views = self.views
+        with patch.object(views.Database, "add_altitude_to_db"), patch.object(views, "_load_trips") as load:
+            views.request_trips_update()
+            time.sleep(0.1)
+            self.join_loaders()
+            views.request_trips_update()
+            time.sleep(0.1)
+            self.join_loaders()
+        self.assertEqual(2, load.call_count)
+
+    def test_change_during_a_load_isnt_lost(self):
+        # the running load may have read the database before the change: it loads once more
+        views = self.views
+        release = threading.Event()
+        loads = []
+
+        def load():
+            loads.append(1)
+            if len(loads) == 1:
+                release.wait(5)
+
+        with patch.object(views.Database, "add_altitude_to_db"), patch.object(views, "_load_trips", side_effect=load):
+            running = threading.Thread(target=views.update_trips, daemon=True)
+            running.start()
+            while not loads:
+                time.sleep(0.01)
+            views.update_trips(changed=True)
+            views.update_trips(changed=True)
+            release.set()
+            running.join(5)
+        self.assertEqual(2, len(loads))
+
+    def test_page_request_during_a_load_doesnt_load_again(self):
+        views = self.views
+        release = threading.Event()
+        loads = []
+
+        def load():
+            loads.append(1)
+            release.wait(5)
+
+        with patch.object(views.Database, "add_altitude_to_db"), patch.object(views, "_load_trips", side_effect=load):
+            running = threading.Thread(target=views.update_trips, daemon=True)
+            running.start()
+            while not loads:
+                time.sleep(0.01)
+            views.update_trips()
+            release.set()
+            running.join(5)
+        self.assertEqual(1, len(loads))
+
+
 if __name__ == "__main__":
     unittest.main()

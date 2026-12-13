@@ -3,7 +3,7 @@ import sqlite3
 from datetime import UTC, datetime
 from itertools import islice
 from threading import Lock, RLock
-from time import sleep
+from time import monotonic, sleep
 
 from typing import Callable, List
 import requests
@@ -23,6 +23,9 @@ NEW_BATTERY_COLUMNS = [["price", "INTEGER"], ["charging_mode", "TEXT"], ["mileag
 NEW_POSITION_COLUMNS = [["level_fuel", "INTEGER"], ["altitude", "INTEGER"]]
 NEW_BATTERY_CURVE_COLUMNS = [["rate", "INTEGER"], ["autonomy", "INTEGER"]]
 WAL_SIZE_LIMIT_IN_BYTES = 8 * 1024 * 1024
+ALTITUDE_RETRY_DELAY_IN_S = 3600
+# VACUUM at the start only when this part of the file is free pages: it rewrites the whole file
+VACUUM_FREE_RATIO = 0.2
 
 
 def convert_sql_res(rows):
@@ -124,6 +127,10 @@ class Database:
     DEFAULT_DB_FILE = 'info.db'
     __conn = None
     __thread_lock = Lock()
+    __altitude_lock = Lock()
+    # a position without altitude was recorded, or the start has to look for some
+    altitude_pending = True
+    altitude_retry_at = 0.0
 
     @staticmethod
     def convert_datetime_from_string(string):
@@ -192,20 +199,38 @@ class Database:
                     make_backup = True
                 except sqlite3.OperationalError:
                     pass
-        Database.finish_battery_check_constraint_migration(conn)
-        Database.finish_battery_soh_migration(conn)
+        migrated = Database.finish_battery_check_constraint_migration(conn)
+        migrated = Database.finish_battery_soh_migration(conn) or migrated
+        Database.create_indexes(conn)
         conn.commit()
         if not new_db and make_backup:
             Database.backup(conn)
         conn.execute("DROP TRIGGER IF EXISTS update_trigger")
         Database.clean_battery(conn)
-        Database.add_altitude_to_db(conn)
+        Database.add_altitude_to_db(conn, force=True)
         conn.commit()
-        conn.execute("VACUUM;")
-        conn.commit()
+        if migrated or make_backup or Database.free_ratio(conn) > VACUUM_FREE_RATIO:
+            conn.execute("VACUUM;")
+            conn.commit()
         sqlite3.register_converter("DATETIME", Database.convert_datetime_from_bytes)
         sqlite3.register_adapter(datetime, Database.convert_datetime_to_string)
         Database.db_initialized = True
+
+    @staticmethod
+    def create_indexes(conn):
+        """Every query filters by VIN; position only had its Timestamp, battery its start_at as key. After the
+        migrations: an index of a renamed table keeps its name until the table is dropped."""
+        conn.execute("CREATE INDEX IF NOT EXISTS position_vin_timestamp ON position(VIN, Timestamp);")
+        conn.execute("CREATE INDEX IF NOT EXISTS battery_vin_start_at ON battery(VIN, start_at);")
+        conn.execute("CREATE INDEX IF NOT EXISTS battery_curve_vin_start_at ON battery_curve(VIN, start_at, date);")
+        # the positions add_altitude_to_db looks for, and updates by their coordinates
+        conn.execute("CREATE INDEX IF NOT EXISTS position_without_altitude ON position(latitude, longitude) "
+                     "WHERE altitude IS NULL;")
+
+    @staticmethod
+    def free_ratio(conn) -> float:
+        pages = conn.execute("PRAGMA page_count;").fetchone()[0]
+        return conn.execute("PRAGMA freelist_count;").fetchone()[0] / pages if pages else 0.0
 
     @staticmethod
     def check_db_access() -> bool:
@@ -361,33 +386,49 @@ class Database:
         return list(curves.values())
 
     @staticmethod
-    def add_altitude_to_db(conn):
+    def add_altitude_to_db(conn, force=False):
+        """Fetches the altitude of the positions without one. Does nothing until record_position wrote one without
+        altitude, or for an hour after the API failed, unless forced: update_trips calls it on every new position."""
+        with Database.__altitude_lock:
+            if not force and (not Database.altitude_pending or monotonic() < Database.altitude_retry_at):
+                return
+            Database.altitude_pending = False
         max_pos_by_req = 100
         nb_null = conn.execute("SELECT COUNT(1) FROM position WHERE altitude IS NULL "
                                "and longitude IS NOT NULL AND latitude IS NOT NULL;").fetchone()[0]
         if nb_null > max_pos_by_req:
             logger.warning("There is %s to fetch from API, it can take some time", nb_null)
+        # in order, each point once: one the API has no altitude for (null, the sea) stays without one, and asking
+        # for the first ones again would never end
+        last = (-1000.0, -1000.0)
         try:
             while True:
                 res = conn.execute("SELECT DISTINCT latitude,longitude FROM position WHERE altitude IS NULL "
-                                   "and longitude IS NOT NULL AND latitude IS NOT NULL LIMIT ?;",
-                                   (max_pos_by_req,)).fetchall()
+                                   "and longitude IS NOT NULL AND latitude IS NOT NULL "
+                                   "AND (latitude, longitude) > (?, ?) ORDER BY latitude, longitude LIMIT ?;",
+                                   (*last, max_pos_by_req)).fetchall()
                 nb_res = len(res)
-                if nb_res > 0:
-                    logger.debug("add altitude for %s positions point", nb_null)
-                    nb_null -= nb_res
-                    data = utils.get_positions(res)
-                    with conn.write_lock:
-                        for line in data:
-                            conn.execute("UPDATE position SET altitude=? WHERE latitude=? and longitude=?",
-                                         (line["elevation"], line["location"]["lat"], line["location"]["lng"]))
-                        conn.commit()
-                    if nb_res == 100:
-                        sleep(1)  # API is limited to 1 call by sec
-                else:
+                if nb_res == 0:
                     break
-        except (ValueError, KeyError, requests.exceptions.RequestException):
+                logger.debug("add altitude for %s positions point", nb_null)
+                nb_null -= nb_res
+                last = (res[-1][0], res[-1][1])
+                data = utils.get_positions(res)
+                with conn.write_lock:
+                    for line in data:
+                        if line.get("elevation") is None:
+                            continue
+                        conn.execute("UPDATE position SET altitude=? WHERE latitude=? and longitude=? "
+                                     "AND altitude IS NULL",
+                                     (line["elevation"], line["location"]["lat"], line["location"]["lng"]))
+                    conn.commit()
+                if nb_res == max_pos_by_req:
+                    sleep(1)  # API is limited to 1 call by sec
+        except (ValueError, KeyError, TypeError, requests.exceptions.RequestException):
             logger.error("Can't get altitude from API")
+            with Database.__altitude_lock:
+                Database.altitude_pending = True
+                Database.altitude_retry_at = monotonic() + ALTITUDE_RETRY_DELAY_IN_S
 
     @staticmethod
     def get_recorded_position():
@@ -444,6 +485,8 @@ class Database:
                              temp))
 
                         conn.commit()
+                    if altitude is None and latitude is not None and longitude is not None:
+                        Database.altitude_pending = True
                     logger.info("new position recorded for %s", vin)
                     Database.clean_position(conn)
                     return True

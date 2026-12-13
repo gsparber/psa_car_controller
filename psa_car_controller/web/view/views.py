@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from threading import Lock, RLock, Thread
+from threading import Lock, RLock, Thread, Timer
 from typing import List
 from urllib.parse import parse_qs, urlparse
 
@@ -238,21 +238,54 @@ DATA_READY = False
 # How long a page waits for the trips. Missing altitudes come from the network 100 points per second, it can be long.
 TRIPS_WAIT_STEP = 0.2
 TRIPS_WAIT_STEPS = 100
+# A refresh commits a position, a charge, its curve and the SOH one after the other: the trips are loaded once for
+# all of them, this long after the first, and not in the thread that writes.
+TRIPS_UPDATE_DELAY = 2
+_trips_update_lock = Lock()
+_trips_update_timer = None
+_trips_changed_while_loading = False
 
 
-def update_trips():
-    global DATA_READY
+def request_trips_update():
+    """The callback of the database: loads the trips soon, once for several changes."""
+    global _trips_update_timer
+    with _trips_update_lock:
+        if _trips_update_timer is not None:
+            return
+        _trips_update_timer = Timer(TRIPS_UPDATE_DELAY, _run_requested_update)
+        _trips_update_timer.name = "update_trips"
+        _trips_update_timer.daemon = True
+        _trips_update_timer.start()
+
+
+def _run_requested_update():
+    global _trips_update_timer
+    with _trips_update_lock:
+        _trips_update_timer = None
+    update_trips(changed=True)
+
+
+def update_trips(changed=False):
+    """changed: the database changed. When another update runs, it may have read the database before: it loads
+    again once it's done, instead of this change being lost until the next one."""
+    global DATA_READY, _trips_changed_while_loading
     # we allow on thread waiting for no_concurrent_update_trip lock
     with utils.nonblocking(no_concurrent_update_trip) as locked:
         if not locked:
+            if changed:
+                _trips_changed_while_loading = True
             logger.debug("update_trips already in progress")
             return
         try:
-            logger.info("update_trips")
-            conn = Database.get_db()
-            Database.add_altitude_to_db(conn)
-            with figures_lock:
-                _load_trips()
+            again = True
+            while again:
+                _trips_changed_while_loading = False
+                logger.info("update_trips")
+                conn = Database.get_db()
+                Database.add_altitude_to_db(conn)
+                with figures_lock:
+                    _load_trips()
+                again = _trips_changed_while_loading
         finally:
             # without a login there is nothing to load yet: the first page after it has to do that
             DATA_READY = APP.is_good
@@ -487,7 +520,7 @@ try:
         figures.CURRENCY = APP.config.General.currency
         figures.EXPORT_FORMAT = APP.config.General.export_format
         update_trips()
-    Database.set_db_callback(update_trips)
+    Database.set_db_callback(request_trips_update)
 except (IndexError, TypeError, AttributeError):
     logger.error("Failed to get trips, there is probably not enough data yet:", exc_info=True)
 
