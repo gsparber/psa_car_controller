@@ -1,11 +1,12 @@
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from paho.mqtt.client import ConnectFlags, DisconnectFlags, MQTTErrorCode, MQTTv311
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
 
-from psa_car_controller.psa.RemoteClient import RemoteClient
+from psa_car_controller.psa.RemoteClient import MAX_REFRESH_DELAY, MQTT_REBUILD_AFTER_REFUSALS, \
+    MQTT_REBUILD_MIN_INTERVAL, RemoteClient
 from psa_car_controller.psa.mqtt_client import MqttClient
 from psa_car_controller.psacc.application.health import get_health
 from psa_car_controller.psacc.model.car import Cars
@@ -35,10 +36,12 @@ def on_disconnect(remote_client: RemoteClient, reason_code: ReasonCode):
 
 
 def refuse(remote_client: RemoteClient, times: int):
-    # paho calls on_connect with the refused CONNACK, then on_disconnect with a generic reason code
-    for _ in range(times):
-        on_connect(remote_client, BAD_CREDENTIALS)
-        on_disconnect(remote_client, CONNECTION_LOST)
+    # paho calls on_connect with the refused CONNACK, then on_disconnect with a generic reason code;
+    # the recovery is tested in TestRefusedRecovery
+    with patch.object(remote_client, "_recover_refused_connect"):
+        for _ in range(times):
+            on_connect(remote_client, BAD_CREDENTIALS)
+            on_disconnect(remote_client, CONNECTION_LOST)
 
 
 def connect(remote_client: RemoteClient):
@@ -70,11 +73,12 @@ class TestMqttAuthFailureCounter(unittest.TestCase):
         # the broker closes the socket without CONNACK when the token is expired
         refresh.assert_called_once_with(force=True)
 
-    def test_refused_connection_does_not_refresh_the_token(self):
+    def test_refused_connection_is_recovered(self):
         remote_client = get_remote_client()
-        with patch.object(remote_client, "_refresh_remote_token") as refresh:
-            refuse(remote_client, 1)
-        refresh.assert_not_called()
+        with patch.object(remote_client, "_recover_refused_connect") as recover:
+            on_connect(remote_client, BAD_CREDENTIALS)
+            on_disconnect(remote_client, CONNECTION_LOST)
+        recover.assert_called_once_with()
 
     def test_keepalive_timeout_does_not_refresh_the_token(self):
         remote_client = get_remote_client()
@@ -108,6 +112,85 @@ class TestMqttAuthFailureCounter(unittest.TestCase):
         with patch.object(remote_client, "load_otp", return_value=False):
             remote_client.start()
         self.assertEqual(0, remote_client.mqtt_auth_failures)
+
+
+class TestRefusedRecovery(unittest.TestCase):
+    """The broker can refuse a client for hours while a new one gets in at once (upstream #1314, #1317)."""
+
+    def setUp(self):
+        self.remote_client = get_remote_client()
+        self.old_client = self.remote_client.mqtt_client
+        patcher = patch.object(self.remote_client, "_refresh_remote_token", return_value=True)
+        self.refresh = patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch("psa_car_controller.psa.RemoteClient.threading.Thread")
+        self.thread = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def refused(self, times):
+        for _ in range(times):
+            on_connect(self.remote_client, BAD_CREDENTIALS)
+            on_disconnect(self.remote_client, CONNECTION_LOST)
+
+    def test_first_refusals_refresh_the_token(self):
+        self.refused(MQTT_REBUILD_AFTER_REFUSALS - 1)
+        self.assertEqual([call(force=True)] * (MQTT_REBUILD_AFTER_REFUSALS - 1), self.refresh.call_args_list)
+        self.thread.assert_not_called()
+
+    def test_new_client_after_more_refusals(self):
+        self.refused(MQTT_REBUILD_AFTER_REFUSALS)
+        self.thread.assert_called_once_with(target=self.remote_client._rebuild_mqtt_client, name="mqtt-rebuild",
+                                            daemon=True)
+        self.thread.return_value.start.assert_called_once_with()
+
+    def test_one_new_client_per_interval(self):
+        with patch("psa_car_controller.psa.RemoteClient.time.monotonic", return_value=1000.0) as clock:
+            self.refused(MQTT_REBUILD_AFTER_REFUSALS + 5)
+            self.assertEqual(1, self.thread.call_count)
+            clock.return_value += MQTT_REBUILD_MIN_INTERVAL
+            self.refused(1)
+        self.assertEqual(2, self.thread.call_count)
+
+    def test_rebuild_replaces_the_client_and_keeps_the_count(self):
+        self.refused(MQTT_REBUILD_AFTER_REFUSALS)
+        with patch.object(self.remote_client, "_connect_mqtt") as connect_mqtt:
+            self.remote_client._rebuild_mqtt_client()
+        self.old_client.disconnect.assert_called_once_with()
+        self.old_client.loop_stop.assert_called_once_with()
+        self.assertIsNone(self.old_client.on_disconnect)
+        connect_mqtt.assert_called_once_with(force_refresh=True)
+        # /health keeps telling until a connect succeeds
+        self.assertEqual(MQTT_REBUILD_AFTER_REFUSALS, self.remote_client.mqtt_auth_failures)
+
+    def test_no_rebuild_after_stop(self):
+        self.remote_client.stop()
+        with patch.object(self.remote_client, "_connect_mqtt") as connect_mqtt:
+            self.remote_client._rebuild_mqtt_client()
+        connect_mqtt.assert_not_called()
+
+    def test_failed_rebuild_is_tried_again(self):
+        with patch.object(self.remote_client, "_connect_mqtt", side_effect=OSError("no network")), \
+                patch("psa_car_controller.psa.RemoteClient.threading.Timer") as timer:
+            self.remote_client._rebuild_mqtt_client()
+        timer.assert_called_once_with(MAX_REFRESH_DELAY, self.remote_client._rebuild_mqtt_client)
+        timer.return_value.start.assert_called_once_with()
+
+    def test_success_ends_the_recovery(self):
+        self.refused(MQTT_REBUILD_AFTER_REFUSALS)
+        connect(self.remote_client)
+        self.refresh.reset_mock()
+        self.refused(1)
+        self.refresh.assert_called_once_with(force=True)
+        self.assertEqual(1, self.thread.call_count)
+
+    def test_new_client_signs_in_with_a_fresh_token(self):
+        self.remote_client.remoteCredentials = MagicMock(access_token="new")
+        with patch.object(self.remote_client, "load_otp", return_value=True), \
+                patch("psa_car_controller.psa.RemoteClient.MqttClient"), \
+                patch.object(self.remote_client, "_RemoteClient__schedule_keep_mqtt"):
+            self.remote_client._connect_mqtt(force_refresh=True)
+        self.refresh.assert_called_once_with(force=True)
+        self.remote_client.mqtt_client.username_pw_set.assert_called_once_with("IMA_OAUTH_ACCESS_TOKEN", "new")
 
 
 class TestHealth(unittest.TestCase):
