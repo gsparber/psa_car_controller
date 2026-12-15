@@ -11,7 +11,7 @@ from psa_car_controller.web.app import dash_app
 from psa_car_controller.psa import precond_programs
 from psa_car_controller.web.view import status_text, ui
 from psa_car_controller.web.view.car_access import PENDING_STORE, action_button, app, car_select, get_car, \
-    is_pending, is_preconditioning, read, remote_hint, remote_ready
+    is_pending, is_preconditioning, read, remote_hint, remote_ready, watch_only
 
 logger = logging.getLogger(__name__)
 
@@ -31,24 +31,38 @@ ADD_WRAP = "climate-add-wrap"
 EMPTY = "climate-empty"
 
 
+def _outside(car):
+    """The air outside as the car measured it ("outside 4 °C"), None without it."""
+    temp = read(lambda: car.status.environment.air.temp)
+    return f"outside {round(temp)} °C" if isinstance(temp, (int, float)) else None
+
+
 def _status(car, pending):
+    """One row "Now", the state and the air outside under it, Start or Stop on the right."""
     if car.status is None:
         return dbc.Alert("No status received from the car yet.", color="warning")
     precond_on = is_preconditioning(car)
     waiting = is_pending(pending, car.vin, "precond", precond_on)
     state = status_text.precond_text(read(lambda: car.status.preconditionning.air_conditioning.status)) or "Unknown"
     failure = read(lambda: car.status.preconditionning.air_conditioning.failure_cause)
-    label = [dbc.Spinner(size="sm", spinner_class_name="me-2"), "Waiting for car…"] if waiting else \
-        [html.I(className="bi bi-power me-2"), "Turn climate off" if precond_on else "Turn climate on"]
+    label = [dbc.Spinner(size="sm", spinner_class_name="me-1"), "Waiting…"] if waiting else \
+        [html.I(className="bi bi-power me-1", **{"aria-hidden": "true"}), "Stop" if precond_on else "Start"]
     remote = remote_ready()
+    sub = " · ".join(part for part in (state, _outside(car)) if part)
     return html.Div([
-        html.Div([html.I(className="bi bi-snow me-2"), "Climate ", html.Strong(state)], className="fs-5"),
+        ui.list_group([html.Div([
+            html.Div([html.Div("Now"), html.Small(sub, className="list-row-sub d-block")],
+                     className="flex-grow-1 min-w-0"),
+            None if watch_only() else
+            action_button("precond", car.vin, label, place="sheet", color="secondary" if precond_on else "primary",
+                          className="climate-now-button", disabled=waiting or not remote,
+                          title="Turn climate off" if precond_on else "Turn climate on"),
+        ], className=ui.LIST_ROW_CLASS + " climate-now")]),
         html.Small(f"Last failure: {status_text.precond_failure_text(failure)}",
-                   className="text-danger") if failure else None,
-        action_button("precond", car.vin, label, color="secondary" if precond_on else "primary",
-                      className="w-100 mt-3 big-button", disabled=waiting or not remote),
-        remote_hint(remote),
-    ], className="card-block")
+                   className="text-danger d-block mt-2") if failure else None,
+        # watching only: said once, on the Car page under the car
+        None if watch_only() else remote_hint(remote),
+    ])
 
 
 def current_programs(car):
@@ -60,26 +74,35 @@ def current_programs(car):
 
 
 def _program_card(index, program, visible):
+    """A row with the time and its days and the switch; a tap on the time opens what can be changed."""
     is_set = precond_programs.is_set(program)
     time_value = f"{program['hour']:02d}:{program['minute']:02d}" if is_set else ""
     days = [i for i, flag in enumerate(program.get("day", [])) if flag]
     return html.Div([
-        html.Div([
+        html.Details([
+            html.Summary([html.Span(time_value or "New schedule", className="program-time"),
+                          html.Span(precond_programs.days_text(program.get("day", [])) if is_set else "Set a time",
+                                    className="program-days")], className="program-summary"),
             html.Div([
-                html.Label("Ready at", htmlFor={"type": PROG_TIME, "index": index}, className="form-label small mb-1"),
-                dbc.Input(id={"type": PROG_TIME, "index": index}, type="time", value=time_value),
-            ]),
-            # a free slot starts switched on: whoever adds a schedule wants it to run
-            dbc.Switch(id={"type": PROG_ON, "index": index}, value=bool(program.get("on")) or not is_set,
-                       className="mb-0 ms-auto", label="On"),
-            dbc.Button(html.I(className="bi bi-trash3"), id={"type": PROG_DEL, "index": index}, n_clicks=0,
-                       color="link", className="icon-button text-danger ms-2", title="Remove schedule"),
-        ], className="d-flex align-items-end mb-3"),
-        dbc.Checklist(id={"type": PROG_DAYS, "index": index}, value=days, inline=True,
-                      options=[{"label": day[:2], "value": i} for i, day in enumerate(precond_programs.DAYS)],
-                      className="day-chips", inputClassName="btn-check",
-                      labelClassName="btn btn-sm btn-outline-primary", labelCheckedClassName="active"),
-    ], id={"type": PROG_CARD, "index": index}, className="card-block program-card", hidden=not visible)
+                html.Div([
+                    html.Label("Ready at", htmlFor={"type": PROG_TIME, "index": index}, className="small mb-1"),
+                    dbc.Input(id={"type": PROG_TIME, "index": index}, type="time", value=time_value,
+                              className="time-pill"),
+                    dbc.Button(html.I(className="bi bi-trash3"), id={"type": PROG_DEL, "index": index},
+                               n_clicks=0, color="link", className="icon-button text-danger ms-auto",
+                               title="Remove schedule"),
+                ], className="d-flex align-items-center gap-2"),
+                dbc.Checklist(id={"type": PROG_DAYS, "index": index}, value=days, inline=True,
+                              options=[{"label": day[:2], "value": i} for i, day in enumerate(precond_programs.DAYS)],
+                              className="day-chips mt-2", inputClassName="btn-check",
+                              labelClassName="btn btn-sm btn-outline-primary", labelCheckedClassName="active"),
+            ], className="program-editor"),
+        ], className="program-details", open=not is_set),
+        # a free slot starts switched on: whoever adds a schedule wants it to run
+        dbc.Switch(id={"type": PROG_ON, "index": index}, value=bool(program.get("on")) or not is_set,
+                   className="mb-0", label="On", label_class_name="visually-hidden"),
+    ], id={"type": PROG_CARD, "index": index}, className=ui.LIST_ROW_CLASS + " program-row switch-row",
+        hidden=not visible)
 
 
 def _programs(car):
@@ -87,7 +110,8 @@ def _programs(car):
     # The car always keeps four slots; only the ones in use are shown, "Add schedule" reveals a free one
     visible = [precond_programs.is_set(programs[key]) for key in precond_programs.KEYS]
     note = None
-    if precond_programs.is_default(programs):
+    watching = watch_only()
+    if precond_programs.is_default(programs) and not watching:
         note = html.Small("No schedule received from the car yet. Saving replaces the schedules stored in the car.",
                           className="text-body-secondary d-block mb-2")
     remote = remote_ready()
@@ -95,27 +119,29 @@ def _programs(car):
             note,
             html.P("No schedule. Add one to have the cabin warm or cool when you leave.", id=EMPTY,
                    className="text-body-secondary", hidden=any(visible)),
-            *[_program_card(i, programs[key], visible[i]) for i, key in enumerate(precond_programs.KEYS)],
+            html.Div([_program_card(i, programs[key], visible[i]) for i, key in enumerate(precond_programs.KEYS)],
+                     className="list-group list-grouped programs"),
+            html.Small("Tap a time to change it and its days.", className="text-body-secondary d-block mt-2 mx-3")
+            if any(visible) else None,
             html.Div(dbc.Button([html.I(className="bi bi-plus-lg me-2"), "Add schedule"], id=ADD, n_clicks=0,
-                                color="secondary", outline=True, className="w-100 mb-3 add-button"),
+                                color="secondary", outline=True,
+                                className="w-100 mt-3 mb-3 add-button" + (" d-none" if watching else "")),
                      id=ADD_WRAP, hidden=all(visible)),
-            dbc.Button("Save schedules", id=SAVE, color="primary", className="w-100 big-button", n_clicks=0,
-                       disabled=not remote),
-            remote_hint(remote)]
+            # watch only: hidden, not left out, the callback of the schedules needs the button
+            dbc.Button("Save schedules", id=SAVE, color="primary", n_clicks=0, disabled=not remote,
+                       className="w-100 big-button" + (" d-none" if watching else "")),
+            None if watching else remote_hint(remote)]
 
 
-def get_climate_layout():
-    cars = app().myp.vehicles_list
-    if not cars:
-        return dbc.Alert("No car found for this account.", color="warning")
-    return html.Div([
-        ui.page_title("Climate"),
-        car_select(CAR_SELECT),
+def climate_panel():
+    """What the Climate sheet of the Car page shows, its car picker hidden: it follows the one of the page."""
+    return [
+        car_select(CAR_SELECT, hidden=True),
         dcc.Interval(id=POLL, interval=30 * 1000),
         ui.columns([html.Div(id=STATUS_DIV)],
                    [ui.section("Schedules", [html.Div(id=PROGRAMS_DIV, className="program-grid")])],
                    class_name="page-columns-wide-right"),
-    ], className="page")
+    ]
 
 
 @dash_app.callback(Output(STATUS_DIV, "children"),

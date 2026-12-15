@@ -6,16 +6,16 @@ from dash import dcc, html
 from dash.dependencies import Input, Output, State
 from dash.exceptions import PreventUpdate
 
-from psa_car_controller.psacc.application import charge_speed
 from psa_car_controller.psacc.application.charging import Charging
 from psa_car_controller.psacc.model.car import Cars
 from psa_car_controller.web import units
 from psa_car_controller.web.app import dash_app
-from psa_car_controller.web.view import insights_data, status_text, ui
+from psa_car_controller.web.view import home, insights_data, ui
 from psa_car_controller.common import events
 from psa_car_controller.psacc.application.charge_control import ChargeControl, describe_settings
 from psa_car_controller.web.view.car_access import PENDING_STORE, action_button, app, auto_stop_busy, \
-    auto_stop_line, auto_stop_state, car_select, get_car, is_charging, is_pending, read, remote_hint, remote_ready
+    auto_stop_line, auto_stop_state, car_select, get_car, is_charging, is_pending, read, \
+    remote_hint, remote_ready, watch_only
 
 logger = logging.getLogger(__name__)
 
@@ -34,40 +34,32 @@ RECENT_DIV = "charge-recent"
 ESTIMATE = "charge-estimate"
 MARGIN = "charge-margin"
 MARGIN_HINT = "charge-margin-hint"
-RECENT_COUNT = 10
+RECENT_COUNT = 1
 DEFAULT_LIMIT = 80
 
 
 def _status(car, pending):
     if car.status is None or not car.has_battery():
         return dbc.Alert("No battery status from the car yet.", color="warning")
-    elec = car.status.get_energy("Electric")
     charging_now = is_charging(car)
     auto_stop = auto_stop_state(car.vin)
     by_hand = is_pending(pending, car.vin, "charge", charging_now)
     by_auto_stop = not by_hand and auto_stop_busy(auto_stop)
     waiting = by_hand or by_auto_stop
-    text = status_text.charging_text(read(lambda: elec.charging.plugged), read(lambda: elec.charging.status),
-                                     read(lambda: elec.charging.remaining_time)) or "–"
-    power = status_text.charge_power_kw(read(lambda: elec.charging.charging_rate), car.battery_power,
-                                        elec.level, elec.autonomy,
-                                        charge_speed.kwh_per_rate_km(car.vin, car.battery_power)) \
-        if charging_now else None
     label = [dbc.Spinner(size="sm", spinner_class_name="me-2"),
              "Auto-stop: waiting for car…" if by_auto_stop else "Waiting for car…"] if waiting else \
         [html.I(className="bi bi-stop-circle me-2" if charging_now else "bi bi-play-circle me-2"),
          "Stop charging" if charging_now else "Start charging"]
     remote = remote_ready()
     return html.Div([
-        html.Div([
-            html.Div([html.Span(ui.percent(elec.level), className="stat-value"),
-                      html.Span(ui.distance(elec.autonomy, units.current()), className="ms-2 text-body-secondary")]),
-            html.Div([text, " · ", *ui.power(power)] if power else [text], className="charging-line"),
-        ]),
-        action_button("charge", car.vin, label, color="danger" if charging_now else "primary",
+        # the level, the bar and its details: the same block as on the Car page
+        home.battery_block(car, units.current()),
+        None if watch_only() else
+        action_button("charge", car.vin, label, place="sheet", color="danger" if charging_now else "primary",
                       className="w-100 mt-3 big-button", disabled=waiting or not remote),
         auto_stop_line(auto_stop),
-        remote_hint(remote),
+        # watching only: said once, on the Car page under the car
+        None if watch_only() else remote_hint(remote),
     ], className="card-block")
 
 
@@ -80,36 +72,50 @@ def _settings(car):
     has_stop = bool(stop) and any(stop)
     enabled = chc.percentage_threshold < 100 or has_stop
     limit = chc.percentage_threshold if chc.percentage_threshold < 100 else DEFAULT_LIMIT
+    time_value = f"{stop[0]:02d}:{stop[1]:02d}" if has_stop else ""
+    # three rows, the switch, the limit (opens its slider), the latest stop time; saved under them
     return html.Div([
         html.Div([
-            dbc.Switch(id=AUTO_SWITCH, value=enabled, label="Stop charging automatically", className="mb-0 fs-6"),
-            html.Small(id=SAVED, className="save-status ms-auto"),
-        ], className="d-flex align-items-center"),
-        dbc.Collapse(html.Div([
-            html.Label(["Battery limit ", html.Strong(id=LIMIT_VALUE, children=ui.percent(limit))], htmlFor=LIMIT),
-            dcc.Slider(id=LIMIT, min=50, max=100, step=5, value=limit, marks={v: f"{v}" for v in range(50, 101, 10)},
-                       allow_direct_input=False, className="mb-3"),
-            html.Label("Stop at (optional)", htmlFor=STOP_TIME),
-            dbc.InputGroup([
-                dbc.Input(id=STOP_TIME, type="time", debounce=True,
-                          value=f"{stop[0]:02d}:{stop[1]:02d}" if has_stop else ""),
-                dbc.Button(html.I(className="bi bi-x-lg"), id=CLEAR_TIME, n_clicks=0, color="secondary",
-                           outline=True, title="No stop time"),
-            ]),
-            html.Small("PSACC can only start or stop the charge: when the limit or the stop time is reached, it sends "
-                       "“stop”. The car must be reachable, and as it reports its level only every 10-15 minutes "
-                       "while charging, the battery may end a few % above the limit (see Advanced). A stop the car "
-                       "doesn't follow is sent again.",
-                       className="text-body-secondary d-block mt-3"),
-            _advanced(chc),
-        ], className="pt-3"), id=AUTO_FIELDS, is_open=enabled),
-    ], className="card-block")
+            html.Div(dbc.Switch(id=AUTO_SWITCH, value=enabled, label="Stop automatically", className="mb-0"),
+                     className=ui.LIST_ROW_CLASS + " switch-row"),
+            dbc.Collapse([
+                html.Details([
+                    html.Summary([html.Span("Battery limit", className="flex-grow-1"),
+                                  html.Strong(id=LIMIT_VALUE, children=ui.percent(limit), className="list-row-value"),
+                                  html.I(className="bi bi-chevron-down ms-2 fold-chevron", **{"aria-hidden": "true"})],
+                                 className=ui.LIST_ROW_CLASS + " fold-summary limit-summary"),
+                    html.Div([
+                        html.Label("Battery limit", htmlFor=LIMIT, className="visually-hidden"),
+                        dcc.Slider(id=LIMIT, min=50, max=100, step=5, value=limit,
+                                   marks={v: f"{v}" for v in range(50, 101, 10)}, allow_direct_input=False),
+                    ], className="limit-slider"),
+                ], className="fold limit-details"),
+                html.Div([
+                    html.Label("Latest stop time", htmlFor=STOP_TIME, className="flex-grow-1 mb-0"),
+                    dbc.Input(id=STOP_TIME, type="time", debounce=True, value=time_value, className="time-pill"),
+                    dbc.Button(html.I(className="bi bi-x-lg"), id=CLEAR_TIME, n_clicks=0, color="link",
+                               className="round-button clear-time", title="No stop time"),
+                ], className=ui.LIST_ROW_CLASS + " stop-time-row"),
+            ], id=AUTO_FIELDS, is_open=enabled),
+        ], className="list-group list-grouped"),
+        html.Div([html.Small(id=SAVED, className="save-status"),
+                  html.Small("Stops at whichever comes first: the limit or the time.", className="ms-1")
+                  if has_stop and enabled else None], className="settings-note"),
+        html.Small("Watching only: PSACC follows the charge and estimates when it would stop, but sends no stop.",
+                   className="remote-hint d-block text-body-secondary mt-2")
+        if chc.watch_only else None,
+        _advanced(chc),
+    ])
 
 
 def _advanced(chc):
     return html.Details([
         html.Summary("Advanced", className="text-body-secondary"),
         html.Div([
+            html.Small("PSACC can only start or stop the charge: when the limit or the stop time is reached, it sends "
+                       "“stop”. The car must be reachable, and as it reports its level only every 10-15 minutes "
+                       "while charging, the battery may end a few % above the limit. A stop the car doesn't follow "
+                       "is sent again.", className="text-body-secondary d-block mb-3"),
             dbc.Switch(id=ESTIMATE, value=chc.estimate, label="Estimate the level between two reports",
                        className="mb-1"),
             html.Small("Stops when the level, estimated from how fast it rose, reaches the limit: closer to it than "
@@ -137,31 +143,30 @@ def _charge_row(charge, currency):
         length = f"{minutes // 60} h {minutes % 60:02d}" if minutes >= 60 else f"{minutes} min"
     else:
         length = "in progress"
-    when = [ui.local_datetime(charge["start_at"]), f" · {length}"]
+    start = charge["start_at"]
+    when = [ui.local_time(start, f"{start.astimezone():%a %d %b}", "date"), f" · {length}"]
     levels = [ui.fmt(charge['start_level']), " → ", ui.percent(charge['end_level'])]
     price = ui.with_unit(charge["price"], currency, 2)
-    cost = [" · ", *price] if price != "–" else []
-    energy = [*ui.with_unit(charge['kw'], "kWh", 1), *cost]
+    # the levels and the day on the left, the energy and its price under each other on the right
     return html.Div([
-        html.I(className="bi bi-battery-charging me-3"),
-        html.Div([html.Div(levels, className="fw-semibold"), html.Small(when, className="text-body-secondary")],
-                 className="flex-grow-1"),
-        html.Div(energy, className="text-end text-nowrap"),
-    ], className="list-group-item d-flex align-items-center")
+        html.Div([html.Div(levels), html.Small(when, className="text-body-secondary")],
+                 className="flex-grow-1 min-w-0"),
+        html.Div([html.Div(ui.with_unit(charge['kw'], "kWh", 1)),
+                  html.Small(price, className="text-body-secondary") if price != "–" else None],
+                 className="text-end text-nowrap"),
+    ], className=ui.LIST_ROW_CLASS + " charge-row")
 
 
 def _estimated_charge_row(charge):
     """Only the levels are known, and the dates frame the charge: no duration, no energy, no cost."""
     return html.Div([
-        html.I(className="bi bi-battery-half me-3"),
-        html.Div([html.Div([ui.fmt(charge['start_level']), " → ", ui.percent(charge['end_level'])],
-                           className="fw-semibold"),
-                  html.Small(["Between ", ui.local_datetime(charge["start_at"]), " and ",
-                              ui.local_datetime(charge["stop_at"])], className="text-body-secondary")],
+        html.Div([html.Div([ui.fmt(charge['start_level']), " → ", ui.percent(charge['end_level'])]),
+                  html.Small([ui.local_time(charge["start_at"], f"{charge['start_at'].astimezone():%a %d %b}",
+                                            "date"), " · between two trips"], className="text-body-secondary")],
                  className="flex-grow-1"),
-        html.Span("Estimated", className="badge text-bg-secondary ms-2",
+        html.Span("Estimated", className="badge rounded-pill text-bg-secondary ms-2",
                   title="Not recorded: the battery level rose between two trips"),
-    ], className="list-group-item d-flex align-items-center")
+    ], className=ui.LIST_ROW_CLASS + " charge-row")
 
 
 def _estimated_charges(vin):
@@ -182,23 +187,20 @@ def _recent(vin):
     recent = sorted(charges, key=lambda c: c["start_at"], reverse=True)[:RECENT_COUNT]
     return html.Div([
         html.Div([_estimated_charge_row(c) if c.get("estimated") else _charge_row(c, currency) for c in recent],
-                 className="list-group"),
-        html.Div(ui.link_row("bi-bar-chart-line", "Charging statistics", dash_app.get_relative_path("/insights")),
-                 className="list-group mt-3"),
+                 className="list-group list-grouped"),
+        html.Div(ui.list_row(html.Span("Show all charges", className="text-primary"),
+                             href=dash_app.get_relative_path("/activity")), className="list-group list-grouped mt-2"),
     ])
 
 
-def get_charge_layout():
-    cars = app().myp.vehicles_list
-    if not cars:
-        return dbc.Alert("No car found for this account.", color="warning")
-    return html.Div([
-        ui.page_title("Charge"),
-        car_select(CAR_SELECT),
+def charge_panel():
+    """What the Charge sheet of the Car page shows, its car picker hidden: it follows the one of the page."""
+    return [
+        car_select(CAR_SELECT, hidden=True),
         dcc.Interval(id=POLL, interval=30 * 1000),
         ui.columns([html.Div(id=STATUS_DIV), ui.section("Automatic stop", [html.Div(id=SETTINGS_DIV)])],
                    [ui.section("Recent charges", [html.Div(id=RECENT_DIV)])]),
-    ], className="page")
+    ]
 
 
 @dash_app.callback(Output(STATUS_DIV, "children"),

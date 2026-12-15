@@ -444,8 +444,8 @@ class TestHomePage(unittest.TestCase):
 
     def test_every_command_while_the_rights_are_unknown(self):
         page = self.home.render_status(self.car)
-        self.assertEqual(["refresh", "charge", "precond"], ids(page))
-        self.assertNotIn("Next service", text(page))
+        self.assertEqual(["refresh", "charge"], ids(page))
+        self.assertNotIn("Service in", text(page))
         self.assertNotIn("Private mode", text(page))
 
     def test_rights_never_hide_a_command(self):
@@ -458,12 +458,11 @@ class TestHomePage(unittest.TestCase):
                 services = VehicleServices(lambda answer=answer: MagicMock(**{"get_rights.return_value": answer}))
                 self.myp.vehicle_services = services
                 services.refresh(self.car)
-                self.assertEqual(["refresh", "charge", "precond"], ids(self.home.render_status(self.car)))
+                self.assertEqual(["refresh", "charge"], ids(self.home.render_status(self.car)))
 
     def test_maintenance_and_private_mode(self):
         self.myp.vehicle_services.refresh(self.car)
         self.car.status.privacy.state = "Full"
         page = re.sub(" +", " ", text(self.home.render_status(self.car)))  # text() puts spaces between the children
-        self.assertIn("Next service", page)
-        self.assertIn("12\u202f000 km · 150 days", page)
+        self.assertIn("Service in 150 days", page)
         self.assertIn("Private mode is on", page)

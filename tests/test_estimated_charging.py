@@ -219,10 +219,11 @@ class EstimatedChargingTest(unittest.TestCase):
         self.assertNotIn("kWh", text)
         self.assertNotIn("in progress", text)
         self.assertNotIn(" min", text)
+        # the sheet shows the newest charge only, "Show all charges" leads to the rest
         add_real_charge(stop_at + timedelta(hours=1), stop_at + timedelta(hours=2))
         text = self.recent_text()
-        self.assertIn("Estimated", text)
         self.assertIn("20.7 kWh", text)
+        self.assertIn("Show all charges", text)
 
     def test_charge_page_survives_a_failing_estimate(self):
         add_real_charge(START, START + STEP)

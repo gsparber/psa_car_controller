@@ -498,6 +498,79 @@ class TestDescribeSettings(unittest.TestCase):
         self.assertEqual("at 75 % (5 % before 80 %)", describe_settings(80, None, False, 5))
 
 
+class TestWatchOnly(AutoStopTestCase):
+    """Remote control off (--remote-disable): the charge is followed and estimated, nothing is sent to the car."""
+
+    def charge_control(self, threshold=80, estimate=True, stop_margin=0):
+        cc = super().charge_control(threshold, estimate, stop_margin)
+        cc.watch_only = True
+        return cc
+
+    def assert_nothing_sent(self):
+        self.assertEqual(0, self.stops())
+        self.remote.charge_now.assert_not_called()
+        self.remote.wakeup.assert_not_called()
+        self.remote.change_charge_hour.assert_not_called()
+
+    def test_no_stop_at_the_limit(self):
+        cc = self.charge_control()
+        self.report(cc, 82)
+        self.report(cc, 83)
+        self.assert_nothing_sent()
+        state = cc.get_state()
+        self.assertEqual(WATCHING, state["phase"])
+        self.assertIn("the limit is reached", state["message"])
+        self.assertIn("no stop is sent", state["message"])
+
+    def test_when_it_would_have_stopped_is_recorded_once(self):
+        cc = self.charge_control()
+        self.charging_since(cc, [68, 72, 76], last_minutes_old=13)
+        self.report(cc, 77)
+        would_stop = [e.message for e in events.EVENTS.entries([events.CHARGE_CONTROL]) if "Would stop" in e.message]
+        self.assertEqual(1, len(would_stop))
+        self.assertIn("estimated", would_stop[0])
+        self.assert_nothing_sent()
+
+    def test_still_estimates(self):
+        cc = self.charge_control()
+        self.charging_since(cc, [68, 72, 76], last_minutes_old=10)
+        self.assertIn("about 80 % in", cc.get_state()["message"])
+        self.assertIsNotNone(cc.forecast(self.car.status))
+
+    def test_an_old_level_doesnt_wake_the_car_up(self):
+        cc = self.charge_control()
+        self.report(cc, 60, minutes_old=3 * 60)
+        self.assert_nothing_sent()
+        self.assertIn("too old", cc.get_state()["message"])
+
+    def test_no_stop_at_the_stop_hour(self):
+        cc = self.charge_control(threshold=100)
+        cc.set_stop_hour([0, 0])
+        cc._next_stop_hour = datetime.now() - timedelta(minutes=1)
+        self.report(cc, 60)
+        self.assert_nothing_sent()
+        self.assertEqual(WATCHING, cc.get_state()["phase"])
+
+    def test_no_stop_while_the_state_is_unknown(self):
+        cc = self.charge_control()
+        self.report(cc, 85, status=None)
+        self.assert_nothing_sent()
+
+    def test_no_change_of_the_charge_hour(self):
+        cc = self.charge_control()
+        self.report(cc, 85, status=STOPPED)
+        self.assert_nothing_sent()
+
+    def test_the_end_of_the_charge_clears_the_state(self):
+        cc = self.charge_control()
+        self.report(cc, 82)
+        self.report(cc, 82, status=STOPPED)
+        self.assertIsNone(cc.get_state())
+        self.report(cc, 82)
+        self.assertEqual(2, len([e for e in events.EVENTS.entries([events.CHARGE_CONTROL])
+                                 if "Would stop" in e.message]))
+
+
 class TestSettingsOnThePageAndTheApi(AutoStopTestCase):
 
     def setUp(self):
@@ -510,6 +583,11 @@ class TestSettingsOnThePageAndTheApi(AutoStopTestCase):
         patcher = patch.object(self.charge, "app", return_value=MagicMock(chc=self.controls))
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def test_without_remote_the_page_says_no_stop_is_sent(self):
+        self.assertNotIn("sends no stop", text(self.charge._settings(self.car)))
+        self.cc.watch_only = True
+        self.assertIn("sends no stop", text(self.charge._settings(self.car)))
 
     def test_advanced_is_folded_with_the_values(self):
         self.cc.set_estimate(False, 5)

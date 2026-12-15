@@ -46,16 +46,26 @@ class TestRemoteHint(unittest.TestCase):
             return self.home._tiles(get_car(), remote_ready, None)
 
     def test_disabled_at_start_is_not_called_unset(self):
+        """The badge "Remote off", one line why; the flags are in Settings."""
         tiles = self.tiles(False, False)
-        self.assertIn("Remote control is off.", text(tiles))
-        self.assertIn("--remote-disable", text(tiles))
+        self.assertIn("Remote off", text(tiles))
+        self.assertIn("sends no commands", text(tiles))
         self.assertNotIn("not set up", text(tiles))
 
     def test_disabled_at_start_has_nothing_to_open_in_settings(self):
         self.assertFalse(has_link(self.tiles(False, False)))
 
-    def test_same_reason_as_the_settings_page(self):
-        self.assertIn(text(self.settings._remote(self.settings.REMOTE_OFF)[1]), text(self.tiles(False, False)))
+    def test_watching_only_says_why_on_the_car_page(self):
+        self.assertIn("Remote off", shown(self.tiles(False, False)))
+
+    def test_watching_only_has_no_tiles(self):
+        self.assertNotIn("big-button", str(self.tiles(False, False).to_plotly_json()))
+        self.assertIn("big-button", str(self.tiles(True, False).to_plotly_json()))
+
+    def test_the_flags_are_in_the_settings(self):
+        """The Car page says "Remote off"; how it was started is said in Settings."""
+        self.assertIn("--remote-disable", text(self.settings._remote(self.settings.REMOTE_OFF)[1]))
+        self.assertNotIn("--remote-disable", text(self.tiles(False, False)))
 
     def test_missing_setup_still_links_to_settings(self):
         tiles = self.tiles(True, False)
@@ -66,6 +76,54 @@ class TestRemoteHint(unittest.TestCase):
         tiles = self.tiles(True, True)
         self.assertNotIn("Remote control", text(tiles))
         self.assertFalse(has_link(tiles))
+
+    def hidden_app(self, hide):
+        return SimpleNamespace(remote_control=False, config=SimpleNamespace(General=SimpleNamespace(
+            hide_remote_off=hide)))
+
+    def test_hidden_in_settings_leaves_the_car_page_quiet(self):
+        with patch.object(self.car_access, "app", return_value=self.hidden_app(True)):
+            self.assertIsNone(self.home._tiles(get_car(), False, None))
+            self.assertIsNone(self.car_access.remote_off_badge())
+
+    def test_not_hidden_by_default(self):
+        with patch.object(self.car_access, "app", return_value=self.hidden_app(False)):
+            self.assertIn("Remote off", text(self.home._tiles(get_car(), False, None)))
+
+    def test_the_setting_only_hides_while_watching(self):
+        state = SimpleNamespace(remote_control=True, config=SimpleNamespace(General=SimpleNamespace(
+            hide_remote_off=True)))
+        with patch.object(self.car_access, "app", return_value=state):
+            self.assertFalse(self.car_access.remote_off_hidden())
+
+    def climate_tiles(self, remote_control, hide=False):
+        state = SimpleNamespace(remote_control=remote_control, config=SimpleNamespace(General=SimpleNamespace(
+            hide_remote_off=hide)))
+        with patch.object(self.car_access, "app", return_value=state), \
+                patch.object(self.home, "is_preconditioning", return_value=True):
+            return self.home._tiles(get_car(), True, None)
+
+    def test_running_climate_can_be_stopped_on_the_car_page(self):
+        tiles = self.climate_tiles(True)
+        button = find_button(tiles, "Stop climate")
+        self.assertIsNotNone(button)
+        self.assertEqual({"action": "precond", "place": "home"},
+                         {key: button.id[key] for key in ("action", "place")})
+
+    def test_no_climate_button_while_it_is_off(self):
+        self.assertIsNone(find_button(self.tiles(True, True), "climate"))
+
+    def test_watching_only_says_the_climate_runs(self):
+        self.assertIn("Climate on", text(self.climate_tiles(False)))
+        self.assertIn("Climate on", text(self.climate_tiles(False, hide=True)))
+        self.assertNotIn("Remote off", text(self.climate_tiles(False, hide=True)))
+
+    def test_settings_offer_the_switch_only_when_watching(self):
+        with patch.object(self.settings, "app", return_value=self.hidden_app(False)):
+            self.assertIn(self.settings.HIDE_REMOTE_OFF, str(self.settings._account_row(
+                self.settings.REMOTE_OFF)))
+            self.assertNotIn(self.settings.HIDE_REMOTE_OFF, str(self.settings._account_row(
+                self.settings.REMOTE_OK)))
 
 
 def find_button(component, label):
@@ -108,20 +166,22 @@ class TestLockedButtons(unittest.TestCase):
             charge = self.charge._status(car, None)
             climate = self.climate._status(car, None)
             programs = html.Div(self.climate._programs(car))
-        return {"Start charging": charge, "Turn climate on": climate, "Save schedules": programs}
+        return {"Start charging": charge, "Start": climate, "Save schedules": programs}
 
     def test_remote_off(self):
+        """Watching only: no command button; the hint says why once, on the Car page, not again in the sheets."""
         for label, page in self.pages(False, False).items():
             with self.subTest(label):
-                self.assertTrue(find_button(page, label).disabled)
-                self.assertIn(OFF, shown(page))
+                button = find_button(page, label)
+                self.assertTrue(button is None or "d-none" in button.className)
+                self.assertNotIn(OFF, shown(page))
                 self.assertNotIn(NOT_SET_UP, text(page))
                 self.assertFalse(has_link(page))
 
     def test_same_text_as_the_home_page(self):
         home = get_web_view("home")
         with patch.object(self.car_access, "app", return_value=SimpleNamespace(remote_control=False)):
-            self.assertIn(OFF, shown(home._tiles(get_car(), False, None)))
+            self.assertIn("Remote off", shown(home._tiles(get_car(), False, None)))
 
     def test_not_set_up_links_to_the_settings(self):
         for label, page in self.pages(True, False).items():

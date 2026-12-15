@@ -398,6 +398,131 @@ body {
   object-fit: contain;
 }
 
+/* Map around the car, the picture of the car as its pin: the tile grid is moved so the car is in the middle */
+.car-map {
+  position: relative;
+  display: block;
+  height: 11rem;
+  overflow: hidden;
+  border-radius: calc(var(--tile-radius) * 0.75);
+  background: var(--bs-secondary-bg);
+}
+
+.car-map-tiles {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+}
+
+.car-map-tiles img {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  max-width: none;
+  user-select: none;
+}
+
+/* dark map: the OSM tiles inverted, the hues turned back (water stays blue, parks green) */
+[data-bs-theme="dark"] .car-map-tiles {
+  filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.85) saturate(0.7);
+}
+
+[data-bs-theme="dark"] .car-map-credit {
+  color: #ddd;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.remote-off-badge {
+  font-weight: 600;
+}
+
+/* the pin is the link to the map app: the only part of the map that opens anything */
+a.car-map-pin {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+a.car-map-pin:focus-visible {
+  outline: 3px solid var(--bs-primary);
+  outline-offset: 3px;
+}
+
+.car-map-pin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3.5rem;
+  height: 3.5rem;
+  transform: translate(-50%, calc(-100% - 0.5rem));
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--bs-primary);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  font-size: 1.5rem;
+  color: var(--bs-primary);
+}
+
+/* the tip of the pin on the position of the car */
+.car-map-pin::after {
+  content: "";
+  position: absolute;
+  bottom: calc(-0.5rem - 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  border: 0.5rem solid transparent;
+  border-bottom: 0;
+  border-top-color: var(--bs-primary);
+}
+
+/* with the picture, the car alone is the pin: its wheels stand on the position */
+.car-map-pin.with-picture {
+  width: 6.5rem;
+  height: auto;
+  transform: translate(-50%, -80%);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.car-map-pin.with-picture::after {
+  content: none;
+}
+
+.car-map-pin img {
+  width: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
+}
+
+.car-map-credit {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 0 0.3rem;
+  font-size: 0.65rem;
+  color: #333;
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.charge-badge {
+  flex-shrink: 0;
+  margin: 0 0.25rem 0 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* one line: what doesn't fit ends in "…" (the full text is in the title of its parts) */
+.hero-subtitle {
+  display: block;
+  margin-top: -0.25rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .min-w-0 {
   min-width: 0;
 }
@@ -512,6 +637,14 @@ body {
   }
 }
 
+/* Commands can't reach the car without the server */
+.app-offline .big-button,
+.app-offline #climate-save,
+.app-offline #charge-settings {
+  pointer-events: none;
+  opacity: 0.5;
+}
+
 .app-offline #charge-settings {
   opacity: 0.85;
 }
@@ -557,11 +690,23 @@ body {
   border-radius: 50%;
 }
 
+/* Press feedback on touch */
+.big-button,
+.segment,
+.day-chips .btn {
+  transition: transform 0.12s ease, background-color 0.15s ease;
+}
+
 .big-button:active {
   transform: scale(0.97);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .big-button,
+  .segment,
+  .day-chips .btn {
+    transition: none;
+  }
 
   .big-button:active {
     transform: none;
@@ -860,6 +1005,188 @@ body {
   background: #ffc107;
 }
 
+/* The battery as a bar: level filled, the limit as a mark with its words above, the rest to charge striped */
+.battery-bar {
+  --level: 0%;
+  position: relative;
+}
+
+.battery-bar.with-limit {
+  padding-top: 1.2rem;
+}
+
+.battery-bar-track {
+  position: relative;
+  height: 1.25rem;
+  overflow: hidden;
+  border-radius: 0.625rem;
+  background: var(--app-fill);
+}
+
+.battery-bar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--level);
+  background: var(--bs-success);
+}
+
+.battery-bar-target {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--level);
+  width: calc(var(--limit) - var(--level));
+  background: repeating-linear-gradient(135deg, rgba(25, 135, 84, 0.45) 0 4px, transparent 4px 8px);
+}
+
+/* the estimate since the last report: the same green, lighter; its number is the big one (.level-value.estimated) */
+.battery-bar-estimate {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--level);
+  width: calc(var(--estimate) - var(--level));
+  background: color-mix(in srgb, var(--bs-success) 45%, transparent);
+}
+
+.level-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.level-main > .level-value {
+  white-space: nowrap;
+}
+
+/* while charging the big number is green as the bar (the estimate, or the report right after it came); what the
+   car reported small under the estimate. Big text: the green of the bar reads at 3 : 1 and more */
+.level-value.charging {
+  color: var(--bs-success);
+}
+
+.level-reported {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0.1rem 0.5rem;
+  border-radius: 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--bs-secondary-color);
+  background: var(--app-fill);
+  font-variant-numeric: tabular-nums;
+}
+
+/* where the charge started: a thin mark, its level under it (.battery-bar-notes) */
+.battery-bar-start {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--start);
+  width: 2px;
+  margin-left: -1px;
+  background: color-mix(in srgb, var(--bs-emphasis-color) 55%, transparent);
+}
+
+/* the words under the bar: each under its point, kept inside the bar near both ends; the last one at the end */
+.battery-bar-notes {
+  position: relative;
+  height: 1.1rem;
+  margin-top: 0.2rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--bs-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.battery-bar-note {
+  position: absolute;
+  top: 0;
+  left: clamp(2.2rem, var(--at), calc(100% - 2.2rem));
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.battery-bar-note.at-end {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+/* while charging: the level grows smoothly from poll to poll, a light sweeps over the part that charges */
+.battery-bar-fill,
+.battery-bar-estimate {
+  transition: width 0.8s ease;
+}
+
+/* one sweep over the whole part this charge added, the estimate included (.battery-bar-sweep) */
+.battery-bar-sweep {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--sweep-from);
+  width: calc(var(--sweep-to) - var(--sweep-from));
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.battery-bar-sweep::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3rem;
+  left: -3rem;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  animation: battery-sweep 2.4s ease-in-out infinite;
+}
+
+@keyframes battery-sweep {
+  from { left: -3rem; }
+  to { left: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .battery-bar-sweep {
+    display: none;
+  }
+
+  .battery-bar-fill,
+  .battery-bar-estimate {
+    transition: none;
+  }
+}
+
+.battery-bar-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--limit);
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--bs-emphasis-color);
+}
+
+/* kept inside the bar near both ends, centred over the mark anywhere else */
+.battery-bar-label {
+  position: absolute;
+  top: 0;
+  left: clamp(2.6rem, var(--limit), calc(100% - 2.6rem));
+  transform: translateX(-50%);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .time-row {
   display: flex;
   flex-wrap: wrap;
@@ -880,6 +1207,183 @@ body {
   align-items: center;
   justify-content: center;
   min-height: 2.75rem;
+}
+
+/* The level big with the range next to it, the bar under it (ui.level_block) */
+.level-block {
+  margin: 0.75rem 0 0.25rem;
+}
+
+.level-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.25rem;
+}
+
+.level-value {
+  font-size: 2.6rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.level-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem 0.5rem;
+  min-width: 0;
+}
+
+.level-range {
+  white-space: nowrap;
+  font-size: 1.25rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sheets of the Car page (ui.sheet, openSheets in clientside.js): from the bottom on phones */
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 1060;
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0s linear 0.25s;
+}
+
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+/* no scrollbar on phones: the panel and the page scroll by touch, the bar only covers the content */
+.sheet-panel,
+html:has(.car-page) {
+  scrollbar-width: none;
+}
+
+.sheet-panel::-webkit-scrollbar,
+html:has(.car-page)::-webkit-scrollbar {
+  display: none;
+}
+
+.sheet-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: calc(100% - 2.5rem);
+  overflow-y: auto;
+  /* no bounce at the top: a pull down there is the swipe that closes the sheet */
+  overscroll-behavior: none;
+  padding: 0 1rem calc(1rem + env(safe-area-inset-bottom));
+  border-radius: 1rem 1rem 0 0;
+  background: var(--app-bg, var(--bs-body-bg));
+  box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.25);
+  border-top: 1px solid var(--bs-border-color-translucent);
+  transform: translateY(100%);
+  transition: transform 0.25s ease;
+}
+
+html[data-sheet="charge"] #sheet-charge,
+html[data-sheet="climate"] #sheet-climate {
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+
+html[data-sheet="charge"] #sheet-charge .sheet-backdrop,
+html[data-sheet="climate"] #sheet-climate .sheet-backdrop {
+  opacity: 1;
+}
+
+html[data-sheet="charge"] #sheet-charge .sheet-panel,
+html[data-sheet="climate"] #sheet-climate .sheet-panel {
+  transform: none;
+}
+
+html[data-sheet] body {
+  overflow: hidden;
+}
+
+/* the grabber: says the panel is a sheet over the page */
+.sheet-head::before {
+  content: "";
+  position: absolute;
+  top: 0.4rem;
+  left: 50%;
+  width: 2.25rem;
+  height: 0.3rem;
+  margin-left: -1.125rem;
+  border-radius: 0.15rem;
+  background: var(--bs-secondary-color);
+  opacity: 0.5;
+}
+
+/* dark: the sheet lifted off the page, its cards one step lighter (as iOS) */
+[data-bs-theme="dark"] .sheet-panel {
+  --app-card: #2c2c2e;
+  background: #1c1c1e;
+}
+
+/* the head is where a sheet is swiped down (swipeSheets in clientside.js): it never scrolls the page, so Safari gives
+   every move to the swipe */
+.sheet-head {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 1rem 0 0.5rem;
+  background: inherit;
+}
+
+.sheet-title {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.sheet-title:focus {
+  outline: none;
+}
+
+.sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border-radius: 50%;
+  color: var(--bs-body-color);
+  background: var(--bs-secondary-bg);
+  text-decoration: none;
+}
+
+.sheet-close:focus-visible {
+  outline: 2px solid var(--bs-primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet,
+  .sheet-backdrop,
+  .sheet-panel {
+    transition: none;
+  }
 }
 
 /* Activity: the time on the right of each row, the newest problem on top */
@@ -918,6 +1422,80 @@ body {
   white-space: nowrap;
 }
 
+/* Car: the map over the top of the screen with the car in its middle, name, state and refresh floating on
+   it, the state of the car in a panel that comes up over the map (home.render_status) */
+/* on phones the map and the pill stay where they are, the panel scrolls up over the map (as a map app) */
+.car-stage {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 100dvh;
+  overflow: hidden;
+  background: repeating-linear-gradient(135deg, var(--app-fill) 0 10px, var(--app-bg) 10px 20px);
+}
+
+.car-stage .car-map {
+  height: 100%;
+  border-radius: 0;
+}
+
+/* the car in the middle of the part of the map the panel leaves free */
+.car-stage .car-map-tiles,
+.car-stage .car-map-pin {
+  left: 50%;
+  top: calc(env(safe-area-inset-top) + 2.5rem + (var(--panel-top) - 2.5rem) / 2);
+}
+
+.car-stage .car-map-credit {
+  top: calc(var(--panel-top) - 2.6rem);
+  bottom: auto;
+}
+
+.car-stage .car-picture {
+  display: block;
+  height: var(--panel-top);
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 4rem) 1rem 2rem;
+}
+
+.car-float {
+  position: fixed;
+  z-index: 3;
+  top: calc(env(safe-area-inset-top) + 0.75rem);
+  left: 1rem;
+  right: 1rem;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.car-pill {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 1rem;
+  border-radius: 1.375rem;
+  background: var(--app-card);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+  font-weight: 600;
+}
+
+.car-pill-chevron {
+  font-size: 0.75rem;
+  color: var(--bs-secondary-color);
+}
+
+.car-pill-state {
+  margin-left: auto;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  white-space: nowrap;
+  color: var(--bs-secondary-color);
+}
+
 .round-button.btn {
   flex-shrink: 0;
   display: inline-grid;
@@ -929,6 +1507,78 @@ body {
   font-size: 1.1rem;
   background: var(--app-card);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+}
+
+/* several cars: the picker lies over the pill, it opens where the name is */
+.car-page > #home-car:not(.d-none) {
+  position: fixed;
+  z-index: 4;
+  top: calc(env(safe-area-inset-top) + 0.75rem);
+  left: 1rem;
+  width: calc(100% - 5.5rem);
+  height: 2.75rem;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.car-page {
+  --panel-top: 45dvh;
+  position: relative;
+}
+
+/* starts under the free part of the map; tall enough to cover the map once scrolled up */
+.car-panel {
+  position: relative;
+  z-index: 1;
+  min-height: calc(100dvh - var(--bottom-nav-height));
+  /* down to the bottom bar: the room the page keeps for it is the panel's, not a strip of map */
+  margin: calc(var(--panel-top) - 1.5rem) calc(-1 * max(0.75rem, env(safe-area-inset-left)))
+    calc(-1 * (var(--bottom-nav-height) + env(safe-area-inset-bottom) + 1rem))
+    calc(-1 * max(0.75rem, env(safe-area-inset-right)));
+  padding: 0.5rem 1rem calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + 2rem);
+  border-radius: 1.375rem 1.375rem 0 0;
+  background: var(--app-bg);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.15);
+}
+
+.panel-grabber {
+  width: 2.25rem;
+  height: 0.3rem;
+  margin: 0 auto 0.6rem;
+  border-radius: 0.15rem;
+  background: var(--bs-secondary-color);
+  opacity: 0.5;
+}
+
+/* the title of the big screen: hidden on phones, where the pill on the map says the same */
+.car-head {
+  display: none;
+}
+
+.home-hero .level-block {
+  margin-top: 0;
+}
+
+.home-hero .level-value {
+  font-size: 3.75rem;
+}
+
+.home-hero .battery-bar-track {
+  height: 1.375rem;
+}
+
+.status-line,
+.time-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--bs-secondary-color);
+}
+
+.status-line {
+  margin-top: 0.3rem;
 }
 
 .time-row {
@@ -943,6 +1593,96 @@ body {
   color: var(--bs-link-color);
 }
 
+.charging-now {
+  font-weight: 600;
+  color: var(--bs-success-text-emphasis);
+}
+
+/* when the car reported: quiet, at the end of the panel */
+.report-line {
+  margin-top: 0.875rem;
+  text-align: center;
+}
+
+.home-actions {
+  margin-top: 0.75rem;
+}
+
+.home-action.btn {
+  min-height: 3.125rem;
+  border-radius: 0.875rem;
+  font-weight: 600;
+}
+
+/* stop: the colour of a warning, light, so the label reads on it */
+.home-action.stop.btn {
+  --bs-btn-bg: var(--bs-danger-bg-subtle);
+  --bs-btn-border-color: var(--bs-danger-bg-subtle);
+  --bs-btn-color: var(--bs-danger-text-emphasis);
+  --bs-btn-hover-bg: var(--bs-danger-border-subtle);
+  --bs-btn-hover-border-color: var(--bs-danger-border-subtle);
+  --bs-btn-hover-color: var(--bs-danger-text-emphasis);
+}
+
+.home-actions.watch-only {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.home-actions .climate-stop {
+  margin-top: 0.5rem;
+}
+
+/* the climate stop quieter than the charge: light blue, as its icon */
+.home-action.climate-stop.btn {
+  --bs-btn-bg: var(--bs-info-bg-subtle);
+  --bs-btn-border-color: var(--bs-info-bg-subtle);
+  --bs-btn-color: var(--bs-info-text-emphasis);
+  --bs-btn-hover-bg: var(--bs-info-border-subtle);
+  --bs-btn-hover-border-color: var(--bs-info-border-subtle);
+  --bs-btn-hover-color: var(--bs-info-text-emphasis);
+  --bs-btn-disabled-bg: var(--bs-info-bg-subtle);
+  --bs-btn-disabled-border-color: var(--bs-info-bg-subtle);
+  --bs-btn-disabled-color: var(--bs-info-text-emphasis);
+}
+
+.home-actions .remote-hint {
+  margin-top: 0.5rem;
+}
+
+.fact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem;
+  margin-top: 0.75rem;
+}
+
+.fact-tile {
+  padding: 0.75rem 0.875rem;
+  border-radius: 1.125rem;
+  background: var(--app-card);
+}
+
+.fact-label {
+  font-size: 0.8125rem;
+  color: var(--bs-secondary-color);
+}
+
+.fact-value {
+  font-size: 1.25rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet-rows {
+  margin-top: 0.75rem;
+}
+
 .row-glyph {
   margin-right: 0.875rem;
   font-size: 1.25rem;
@@ -951,6 +1691,46 @@ body {
 .glyph-green { color: var(--bs-success); }
 .glyph-blue { color: var(--bs-link-color); }
 .glyph-gray { color: var(--bs-secondary-color); }
+
+/* In the sheets the state is part of the sheet, not a card on it */
+.sheet-body #charge-status > .card-block,
+.sheet-body #climate-status > .card-block {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.sheet-title .bi {
+  display: none;
+}
+
+/* Switches of a row (automatic stop, ABRP): on the right, the size of iOS, 44 px to tap with the label */
+#charge-settings .form-switch,
+.switch-row .form-switch {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding-left: 0;
+}
+
+#charge-settings .form-switch {
+  flex: 1;
+}
+
+#charge-settings .form-switch .form-check-input,
+.switch-row .form-switch .form-check-input {
+  width: 3.2rem;
+  height: 1.95rem;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+#charge-settings .form-switch .form-check-label {
+  flex: 1;
+}
 
 /* A new version of the server is there (pwa.js): above the bottom bar, out of the way of the page */
 .update-note {
@@ -996,6 +1776,14 @@ body {
   border-top: 1px solid var(--app-separator);
 }
 
+.stop-time-row {
+  gap: 0.5rem;
+}
+
+.stop-time-row > label {
+  white-space: nowrap;
+}
+
 .time-pill.form-control {
   width: auto;
   min-height: 2.25rem;
@@ -1012,6 +1800,70 @@ body {
   box-shadow: none;
   background: none;
   color: var(--bs-secondary-color);
+}
+
+.charge-row {
+  gap: 0.75rem;
+  min-height: 3.75rem;
+}
+
+/* Climate: "Now" with Start, the schedules as rows with a switch; a tap on the time opens its days */
+.climate-now {
+  gap: 0.75rem;
+  min-height: 3.5rem;
+}
+
+.climate-now-button.btn {
+  min-height: 2.25rem;
+  padding: 0 1rem;
+  border-radius: 0.625rem;
+  font-weight: 600;
+}
+
+.program-row {
+  align-items: flex-start !important;
+  gap: 0.75rem;
+}
+
+/* a free slot: hidden until "Add schedule" (.d-flex would show it) */
+.program-row[hidden] {
+  display: none !important;
+}
+
+.program-row > .form-switch {
+  margin-top: 0.55rem;
+}
+
+.program-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.program-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding-top: 0.55rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.program-summary::-webkit-details-marker {
+  display: none;
+}
+
+.program-time {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.program-days {
+  color: var(--bs-secondary-color);
+}
+
+.program-editor {
+  padding: 0.25rem 0 0.75rem;
 }
 
 /* Activity as a timeline: a dot in the colour of the kind on a thin line, title and time, the detail */
@@ -1092,6 +1944,10 @@ body {
   color: var(--bs-secondary-color);
 }
 
+.fact-rows {
+  margin-top: 0.75rem;
+}
+
 /* Big screens: the pages stop being one phone-wide column. Everything for them stays in this block, so narrower
    screens keep their layout. The wrappers (.page-columns, .page-col) are plain blocks below 992 px. */
 @media (min-width: 992px) {
@@ -1155,6 +2011,10 @@ body {
 
   .car-picture {
     max-height: 16rem;
+  }
+
+  .car-map {
+    height: 13rem;
   }
 
   /* Climate: schedules side by side, as many as fit */
@@ -1236,6 +2096,126 @@ body {
     margin-bottom: 0 !important;
   }
 
+  .page.car-page {
+    display: grid;
+    grid-template-columns: 22.5rem minmax(0, 1fr) 20.5rem;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    max-width: none;
+    height: 100vh;
+    margin: 0 calc(-1 * max(1.5rem, env(safe-area-inset-right))) 0 -2rem;
+  }
+
+  .car-page > .home-status {
+    display: contents;
+  }
+
+  .car-page > #home-car:not(.d-none) {
+    position: static;
+    grid-column: 1;
+    grid-row: 1;
+    width: auto;
+    height: auto;
+    margin: 1rem 1.125rem 0;
+    opacity: 1;
+  }
+
+  .car-panel {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    min-height: 0;
+    margin: 0;
+    padding: 1.25rem 1.125rem;
+    overflow-y: auto;
+    border-radius: 0;
+    box-shadow: none;
+    border-right: 1px solid var(--app-separator);
+  }
+
+  .car-page > #home-car:not(.d-none) ~ .home-status .car-panel {
+    grid-row: 2;
+  }
+
+  /* the pill is the title on the left now; the refresh stays on the map */
+  .panel-grabber,
+  .car-pill {
+    display: none;
+  }
+
+  .car-float {
+    position: relative;
+    z-index: 1;
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: start;
+    margin: 0.75rem;
+  }
+
+  .car-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.875rem;
+  }
+
+  .car-title {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .car-when {
+    margin-left: auto;
+    font-size: 0.8125rem;
+    color: var(--bs-secondary-color);
+  }
+
+  .car-stage {
+    position: relative;
+    grid-column: 2;
+    grid-row: 1 / -1;
+    height: auto;
+    margin: 0;
+  }
+
+  .car-stage .car-map-tiles,
+  .car-stage .car-map-pin {
+    top: 50%;
+  }
+
+  .car-stage .car-map-credit {
+    top: auto;
+    bottom: 0;
+  }
+
+  .car-stage .car-picture {
+    height: 100%;
+    padding: 2rem;
+  }
+
+  .car-stage .car-map-pin.with-picture {
+    width: 8rem;
+  }
+
+  .car-page > .sheet {
+    grid-column: 3;
+    position: static;
+    visibility: visible;
+    pointer-events: auto;
+    transition: none;
+    padding: 1.25rem 1.125rem 0;
+    border-left: 1px solid var(--app-separator);
+  }
+
+  .car-page > #sheet-charge {
+    grid-row: 1;
+  }
+
+  .car-page > #sheet-climate {
+    grid-row: 2;
+  }
+
   /* under Charging and Climate: the newest few of Activity, the rest of the height, scrolled by itself */
   .car-page > .car-activity {
     grid-column: 3;
@@ -1244,6 +2224,67 @@ body {
     margin: 0;
     padding: 0.75rem 1.125rem 1.25rem;
     border-left: 1px solid var(--app-separator);
+  }
+
+  /* the rows that open the sheets: the sheets are columns here; the row of ABRP stays */
+  .car-page .sheet-backdrop,
+  .car-page .sheet-close {
+    display: none;
+  }
+
+  /* !important: the rows are .d-flex */
+  .car-page .sheet-rows > a.list-row {
+    display: none !important;
+  }
+
+  .car-page .sheet-panel {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    border-radius: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    transform: none;
+    transition: none;
+  }
+
+  .car-page .sheet-head {
+    position: static;
+    padding: 0 0 0.5rem;
+  }
+
+  .car-page .sheet-head::before {
+    display: none;
+  }
+
+  .car-page .sheet-title {
+    font-size: 1.25rem;
+  }
+
+  .car-page .sheet-title .bi {
+    display: none;
+  }
+
+  [data-bs-theme="dark"] .car-page .sheet-panel {
+    --app-card: inherit;
+  }
+
+  html[data-sheet] body {
+    overflow: visible;
+  }
+
+  .car-page .page-section {
+    margin-top: 0;
+  }
+
+  .car-page .program-grid > .program-card {
+    margin-bottom: 0.75rem;
+  }
+
+  .car-page .program-grid > .big-button {
+    width: 100% !important;
   }
 }
 

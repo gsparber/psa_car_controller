@@ -9,6 +9,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
+from dash import html
+
 from psa_car_controller.psa.connected_car_api import ApiClient
 from psa_car_controller.psacc.model.car import Car, EMPTY_STATUS_LIMIT
 from psa_car_controller.psacc.model.car_status import status_age_seconds
@@ -95,8 +97,9 @@ class TestHomeShowsAge(unittest.TestCase):
 
     def hero(self, car):
         with patch.object(self.home, "_picture", return_value=None), \
+                patch.object(self.home, "charge_times", return_value=None), \
                 patch.object(self.home.units, "current", return_value=self.home.units.KM):
-            return self.home._hero(car, True)
+            return html.Div([self.home._hero(car, True), self.home.report_line(car, self.home.units.KM)])
 
     def has_warning(self, component):
         if getattr(component, "className", None) == "status-outdated small":
