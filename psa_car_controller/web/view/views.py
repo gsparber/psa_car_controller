@@ -9,7 +9,7 @@ from dash.dependencies import Output, Input, State
 from dash.exceptions import PreventUpdate
 import time
 
-from psa_car_controller.common import utils
+from psa_car_controller.common import events, utils
 from psa_car_controller.common.build_version import version_info
 from psa_car_controller.common.mylogger import CustomLogger
 from psa_car_controller.psacc.application.car_controller import PSACarController
@@ -30,14 +30,15 @@ from psa_car_controller.web.view.config_views import config_layout
 # pylint: disable=invalid-name
 from psa_car_controller.web.tools.figurefilter import FigureFilter, set_clientside_callback
 from psa_car_controller.web.view.control import get_control_tabs
-from psa_car_controller.web.view.home import get_home_layout
-from psa_car_controller.web.view.charge import get_charge_layout
-from psa_car_controller.web.view.climate import get_climate_layout
+from psa_car_controller.web.view.car_page import get_car_layout
 from psa_car_controller.web.view.insights import get_insights_layout, set_trips_provider
-from psa_car_controller.web.view.settings import get_settings_layout
+from psa_car_controller.web.view.settings import HA_PATH, get_home_assistant_layout, get_settings_layout
 from psa_car_controller.web.view.log import get_log_layout
-from psa_car_controller.web.view.car_access import command_status, pending_store
-from psa_car_controller.web.view import ui
+from psa_car_controller.web.view.activity import PATH as ACTIVITY_PATH, get_activity_layout
+from psa_car_controller.web.view.car_access import action_button, command_status, pending_store, read, remote_ready, \
+    watch_only
+from psa_car_controller.web.view import status_text, ui
+from psa_car_controller.psacc.model.car_status import status_updated_at
 
 from psa_car_controller.web.view import api  # pylint: disable=unused-import
 
@@ -63,15 +64,15 @@ def get_default_car() -> Car:
     return APP.myp.vehicles_list[0]
 
 
+# Charge and Climate are sheets of the Car page (car_page.py)
 NAV_ITEMS = [("/", "bi-car-front-fill", "Car"),
-             ("/charge", "bi-ev-station-fill", "Charge"),
-             ("/climate", "bi-snow", "Climate"),
              ("/insights", "bi-bar-chart-line-fill", "Insights"),
              ("/config", "bi-gear-fill", "Settings")]
 # The full statistics need a big screen: a tab on desktop, reached from Insights on phones
-DESKTOP_NAV_ITEMS = NAV_ITEMS[:4] + [("/v1/stats", "bi-table", "Stats")] + NAV_ITEMS[4:]
+DESKTOP_NAV_ITEMS = NAV_ITEMS[:2] + [("/v1/stats", "bi-table", "Stats")] + NAV_ITEMS[2:]
 # Pages without their own tab highlight the closest one
-NAV_PARENT = {"/v1/stats": "/insights", "/log": "/config", "/v1/config": "/config", "/control": "/"}
+NAV_PARENT = {"/v1/stats": "/insights", "/log": "/config", "/v1/config": "/config", "/control": "/",
+              "/charge": "/", "/climate": "/", HA_PATH: "/config", ACTIVITY_PATH: "/config"}
 
 
 def add_header(el, pathname="/"):
@@ -97,7 +98,75 @@ def add_header(el, pathname="/"):
     ], className="app-bar")
     bottom_bar = html.Nav(nav_links("bottom-nav-link", NAV_ITEMS, phone_active),
                           className="bottom-nav d-md-none")
-    return top_bar, html.Main(el, className="app-main"), bottom_bar
+    return top_bar, side_nav(pathname, version, github_url), html.Main(el, className="app-main"), bottom_bar
+
+
+# The sidebar of big screens: (path, icon, colour of its tile, label, parent of a sub-entry)
+SIDE_ITEMS = [("/", "bi-car-front-fill", "blue", "Car", None),
+              ("/insights", "bi-bar-chart-line-fill", "orange", "Insights", None),
+              ("/v1/stats", "bi-table", "orange", "Stats", "/insights"),
+              (ACTIVITY_PATH, "bi-clock-history", "indigo", "Activity", None),
+              ("/config", "bi-gear-fill", "gray", "Settings", None)]
+
+
+def _problem_badge():
+    count = events.problem_count()
+    return ui.badge_count(count, f"{count} problem{'' if count == 1 else 's'} in the last 24 hours")
+
+
+def _side_car():
+    """The car on top of the sidebar: its name, its level and state; None without a car or status yet."""
+    car = read(get_default_car)
+    if car is None or car.status is None:
+        return None, None
+    level = read(lambda: car.status.get_energy("Electric" if car.has_battery() else "Fuel").level)
+    state = status_text.car_state_text(read(lambda: car.status.ignition.type), read(car.status.is_moving), None)
+    updated = read(lambda: status_updated_at(car.status))
+    card = html.Div([
+        html.I(className="bi bi-car-front-fill side-car-icon", **{"aria-hidden": "true"}),
+        html.Div([html.Div(car.label or car.vin, className="side-car-name text-truncate"),
+                  html.Div([ui.percent(level), " · ", state], className="side-car-state")],
+                 className="min-w-0"),
+    ], className="side-car")
+    refresh = None if read(watch_only, True) else \
+        action_button("refresh", car.vin, "Refresh", place="side", color="link", className="side-refresh",
+                      disabled=not read(remote_ready, False), title="Ask the car for a fresh status")
+    stamp = [" · ", refresh] if refresh is not None else []
+    when = html.Span(["Updated ", ui.local_time(updated, f"{updated.astimezone():%H:%M}", "time"), *stamp]) \
+        if isinstance(updated, datetime) else html.Span(refresh) if refresh is not None else None
+    return card, when
+
+
+def side_nav(pathname, version, github_url):
+    """The sidebar from 992 px on: the car on top, the pages as rows with a coloured tile, Stats under
+    Insights, Activity with the count of the problems of the last 24 hours; when the car reported at the bottom.
+    It replaces the links of the top bar there."""
+    paths = {path for path, *_ in SIDE_ITEMS}
+    active = pathname if pathname in paths else NAV_PARENT.get(pathname, pathname)
+
+    def link(path, icon, color, label, parent):
+        badge = _problem_badge() if path == ACTIVITY_PATH else None
+        return dcc.Link([ui.icon_tile(icon, color), html.Span(label, className="flex-grow-1"), badge],
+                        href=dash_app.get_relative_path(path),
+                        className="side-nav-link" + (" sub" if parent else "") + (" active" if active == path else ""))
+
+    car, when = _side_car()
+    version_class = "side-version"
+    return html.Nav([
+        car,
+        html.Div([link(*item) for item in SIDE_ITEMS], className="side-links"),
+        html.Div([when, html.Br() if when else None,
+                  html.A(version, href=github_url, title=version, target="_blank", rel="noopener")
+                  if github_url else html.Span(version, title=version)], className=version_class),
+    ], className="side-nav d-none d-lg-flex", **{"aria-label": "Main"})
+
+
+def _pages():
+    """The pages that need nothing from the address but their path."""
+    return {"/config": get_settings_layout, HA_PATH: get_home_assistant_layout, "/v1/config": config_layout,
+            "/log": get_log_layout, ACTIVITY_PATH: get_activity_layout, "/control": lambda: get_control_tabs(APP),
+            "/v1/stats": serve_layout, "/charge": get_car_layout, "/climate": get_car_layout,
+            "/insights": get_insights_layout}
 
 
 @dash_app.callback(Output('page-content', 'children'),
@@ -115,25 +184,11 @@ def display_page(pathname, search):
     elif not APP.is_good and pathname not in ("/v1/config", "/log"):
         pathname = "/config"
         page = get_settings_layout()
-    elif pathname == "/config":
-        page = get_settings_layout()
-    elif pathname == "/v1/config":
-        page = config_layout()
-    elif pathname == "/log":
-        page = get_log_layout()
-    elif pathname == "/control":
-        page = get_control_tabs(APP)
-    elif pathname == "/v1/stats":
-        page = serve_layout()
-    elif pathname == "/charge":
-        page = get_charge_layout()
-    elif pathname == "/climate":
-        page = get_climate_layout()
-    elif pathname == "/insights":
-        page = get_insights_layout()
+    elif pathname in _pages():
+        page = _pages()[pathname]()
     else:
         pathname = "/"
-        page = get_home_layout()
+        page = get_car_layout()
     if no_header:
         return page
     return add_header(page, pathname)

@@ -2122,6 +2122,134 @@ html[data-sheet] body {
     margin-bottom: 0 !important;
   }
 
+  /* Sidebar (views.side_nav) instead of the top bar: the car on top, the pages as rows with a coloured
+     tile, the page next to it */
+  #page-content:has(> .side-nav) {
+    display: grid;
+    grid-template-columns: 14.5rem minmax(0, 1fr);
+    column-gap: 2rem;
+    align-items: start;
+  }
+
+  #page-content:has(> .side-nav) > .app-bar {
+    display: none;
+  }
+
+  #page-content:has(> .side-nav) > .app-main {
+    grid-column: 2;
+    padding-top: 1.25rem;
+  }
+
+  .side-nav {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    flex-direction: column;
+    margin-left: calc(-1 * max(1.5rem, env(safe-area-inset-left)));
+    padding: 1.125rem 0.75rem;
+    overflow-y: auto;
+    border-right: 1px solid var(--app-separator);
+  }
+
+  .side-car {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    margin-bottom: 1rem;
+    padding: 0.625rem 0.75rem;
+    border-radius: 0.75rem;
+    background: var(--app-card);
+    line-height: 1.25;
+  }
+
+  .side-car-icon {
+    font-size: 1.25rem;
+    color: var(--bs-primary);
+  }
+
+  .side-car-name {
+    font-weight: 600;
+  }
+
+  .side-car-state {
+    font-size: 0.8125rem;
+    color: var(--bs-secondary-color);
+  }
+
+  .side-links {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+
+  .side-nav-link {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.75rem;
+    padding: 0 0.625rem;
+    border-radius: 0.625rem;
+    color: var(--bs-body-color);
+    text-decoration: none;
+  }
+
+  .side-nav-link .icon-tile {
+    width: 1.8rem;
+    height: 1.8rem;
+    margin: 0;
+  }
+
+  .side-nav-link.sub {
+    padding-left: 1.6rem;
+    font-size: 0.95rem;
+  }
+
+  .side-nav-link.sub .icon-tile {
+    width: 1.5rem;
+    height: 1.5rem;
+    font-size: 0.8rem;
+  }
+
+  .side-nav-link.active {
+    background: var(--bs-primary);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .side-nav-link:focus-visible {
+    outline: 2px solid var(--bs-primary);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) {
+    .side-nav-link:not(.active):hover {
+      background: var(--app-fill);
+    }
+  }
+
+  .side-version {
+    margin-top: auto;
+    padding: 0 0.625rem;
+    font-size: 0.75rem;
+    color: var(--bs-secondary-color);
+  }
+
+  .side-refresh.btn {
+    padding: 0;
+    border: 0;
+    font-size: inherit;
+    vertical-align: baseline;
+    text-decoration: none;
+  }
+
+  /* Car: the state on the left, the map in the middle over the whole height, Charging and Climate on
+     the right; each column scrolls by itself. The sheets are columns there, always open */
+  .app-main:has(> .car-page) {
+    padding: 0 !important;
+  }
+
   .page.car-page {
     display: grid;
     grid-template-columns: 22.5rem minmax(0, 1fr) 20.5rem;
@@ -2299,6 +2427,18 @@ html[data-sheet] body {
 
   html[data-sheet] body {
     overflow: visible;
+  }
+
+  /* the right column holds the settings: the state of the charge and its button are in the left one already, the
+     list of the charges on Insights */
+  .car-page #charge-status,
+  .car-page #sheet-charge .page-col + .page-col {
+    display: none;
+  }
+
+  .car-page .page-columns,
+  .car-page .program-grid {
+    display: block;
   }
 
   .car-page .page-section {
