@@ -475,9 +475,10 @@ class TestSettingsPage(SettingsAppTestCase):
         return response.get_data(as_text=True), response.get_json()["response"]
 
     def layout(self):
+        """The settings page and the page of the broker, where its form is."""
         with patch.object(self.settings, "current_state", return_value=[self.settings.LOGGED_IN, None, None]):
-            layout = self.settings.get_settings_layout()
-        return json.dumps(layout.to_plotly_json(), default=lambda o: o.to_plotly_json())
+            pages = [self.settings.get_settings_layout(), self.settings.get_home_assistant_layout()]
+        return "\n".join(json.dumps(page.to_plotly_json(), default=lambda o: o.to_plotly_json()) for page in pages)
 
     def test_field_errors_come_back_per_field(self):
         _, response = self.answer(host="mqtt://x", port=70000)
@@ -567,14 +568,14 @@ class TestSettingsPage(SettingsAppTestCase):
         return json.dumps(self.settings._ha_status().to_plotly_json(), default=lambda o: o.to_plotly_json())
 
     def test_status_of_each_state(self):
-        self.assertIn('"Off"', self.status_text())
+        self.assertIn("Not configured", self.status_text())  # no host yet
         self.save(password=SECRET)
         self.assertIn("Connecting", self.status_text())
         self.running()[0].is_connected.return_value = True
         self.assertIn("Connected", self.status_text())
         self.running()[0].is_connected.return_value = False
         self.app.home_assistant.last_error = "Refused by the broker: Not authorized"
-        self.assertIn("Not connected", self.status_text())
+        self.assertIn("Disconnected", self.status_text())
         self.assertIn("Not authorized", self.status_text())
 
     def test_status_without_an_account(self):

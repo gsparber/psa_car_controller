@@ -1802,6 +1802,15 @@ html[data-sheet] body {
   color: var(--bs-secondary-color);
 }
 
+.settings-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 1.5rem;
+  margin: 0.4rem 1rem 0;
+  color: var(--bs-secondary-color);
+}
+
 .charge-row {
   gap: 0.75rem;
   min-height: 3.75rem;
@@ -1864,6 +1873,23 @@ html[data-sheet] body {
 
 .program-editor {
   padding: 0.25rem 0 0.75rem;
+}
+
+/* Settings rows with their choice on the right (Distance, Language) */
+.select-row {
+  gap: 0.75rem;
+}
+
+.row-select.form-select {
+  width: auto;
+  max-width: 55%;
+  min-height: 2.25rem;
+  padding-top: 0.2rem;
+  padding-bottom: 0.2rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background-color: var(--app-fill);
+  text-align: right;
 }
 
 /* Activity as a timeline: a dot in the colour of the kind on a thin line, title and time, the detail */
@@ -2285,6 +2311,28 @@ html[data-sheet] body {
 
   .car-page .program-grid > .big-button {
     width: 100% !important;
+  }
+
+  /* Settings: one readable column, the newest activity next to it */
+  .settings-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+    gap: 2rem;
+    align-items: start;
+  }
+
+  /* Units and Integrations next to each other */
+  .settings-pair {
+    display: grid;
+    /* next to each other where both have room, else one under the other */
+    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  .settings-activity {
+    position: sticky;
+    top: 1rem;
   }
 }
 

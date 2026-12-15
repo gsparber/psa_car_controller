@@ -234,20 +234,35 @@ class TestControlAfterLogin(unittest.TestCase):
         self.old_client.abrp.enable_abrp.assert_not_called()
 
 
-class TestHomePoll(unittest.TestCase):
+class TestAbrpInSettings(unittest.TestCase):
+    """Send to ABRP is a switch per car under Settings > Integrations."""
 
-    def test_abrp_switch_and_its_output_come_in_together(self):
-        """prevent_initial_call only holds a callback back when its output comes into the page with its input."""
-        home = get_web_view("home")
-        with patch.object(home, "app") as app, patch.object(home, "remote_ready", return_value=True), \
-                patch.object(home, "maintenance", return_value=None), \
-                patch.object(home, "_picture", return_value=None), \
-                patch.object(home.Database, "get_last_soh_by_vin", return_value=None):
-            app.return_value.offline = False
-            app.return_value.chc.get.return_value = None
-            app.return_value.myp.abrp.abrp_enable_vin = []
-            car = Car("VR3-home-poll", "vehicle-id", "Peugeot")
-            car.status = ApiClient()._ApiClient__deserialize(ELECTRIC_CAR_STATUS, "Status")
-            found = ids_in(home.render_status(car))
-        self.assertIn(home.ABRP_SWITCH, found)
-        self.assertIn(home.ABRP_OUT, found)
+    def setUp(self):
+        self.settings = get_web_view("settings")
+        patcher = patch.object(self.settings, "app")
+        self.app = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app.return_value.offline = False
+        self.app.return_value.myp.vehicles_list = [Car("VR3-one", "id-1", "Peugeot"), Car("VR3-two", "id-2", "Opel")]
+        self.app.return_value.myp.abrp.abrp_enable_vin = ["VR3-two"]
+
+    def test_a_switch_per_car_and_its_output(self):
+        found = ids_in(self.settings._integrations())  # pylint: disable=protected-access
+        switches = [found_id for found_id in found if isinstance(found_id, dict)]
+        self.assertEqual(["VR3-one", "VR3-two"], [switch["vin"] for switch in switches])
+        self.assertIn(self.settings.ABRP_SAVED, found)
+
+    def test_none_offline(self):
+        self.app.return_value.offline = True
+        self.assertEqual([], self.settings._abrp_rows())  # pylint: disable=protected-access
+
+    def test_only_a_change_is_sent(self):
+        self.assertTrue(callback_of(self.settings.ABRP_SAVED + ".children")["prevent_initial_call"])
+        with patch.object(self.settings, "callback_context") as context:
+            context.triggered_id = {"type": self.settings.ABRP, "vin": "VR3-one"}
+            context.triggered = [{"value": True}]
+            self.settings.toggle_abrp([True, True])
+            context.triggered_id = {"type": self.settings.ABRP, "vin": "VR3-two"}
+            with self.assertRaises(PreventUpdate):
+                self.settings.toggle_abrp([True, True])
+        self.app.return_value.myp.abrp.enable_abrp.assert_called_once_with("VR3-one", True)
