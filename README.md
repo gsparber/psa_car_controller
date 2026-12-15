@@ -6,17 +6,18 @@
 
 > **Please [test this version](#how-to-test-next) and [send your feedback](https://github.com/gsparber/psa_car_controller/issues).** So far it has only been tested with an Opel Mokka-e.
 
-<p align="center">
-  <img src="docs/media/demo-mobile-light.gif" width="300" alt="Phone view in light mode: climate and charging started remotely, then the automatic stop, the climate schedules and the insights">
-  <img src="docs/media/demo-mobile-dark.gif" width="300" alt="The same tour of the phone view in dark mode">
-</p>
-<p align="center"><em>Demo data, simulated car.</em></p>
+![Phone view in light mode: charging started with the estimated level, climate started from its sheet, the Charging sheet, Insights and Activity](https://raw.githubusercontent.com/gsparber/psa_car_controller/next/docs/media/demo-mobile-light.gif)
+![The same tour of the phone view in dark mode](https://raw.githubusercontent.com/gsparber/psa_car_controller/next/docs/media/demo-mobile-dark.gif)
+
+![The Car page on a big screen while charging: the state, the map, Charging, Climate and the newest activity](https://raw.githubusercontent.com/gsparber/psa_car_controller/next/docs/media/desktop-light.png)
+
+*Demo data, simulated car.*
 
 ## How to test `next`
 
 `next` is a test version in Docker, for amd64 and arm64. There is no image for 32-bit Raspberry Pi, and the Home Assistant add-on can't use it yet.
 
-Each version comes as `4.0.0-next` and as `4.0.0-next-slim`. The slim image has no browser for the automatic login and is less than half the size, for small machines such as a Raspberry Pi: log in through a [login worker](docs/login_worker.md) or the manual link instead, see [Docker](docs/Docker.md#slim-image).
+Each version comes as `4.1.0-next` and as `4.1.0-next-slim`. The slim image has no browser for the automatic login and is less than half the size, for small machines such as a Raspberry Pi: log in through a [login worker](docs/login_worker.md) or the manual link instead, see [Docker](docs/Docker.md#slim-image).
 
 Keep your config folder: you need no new login or SMS activation. Never run two instances on the same config, they would share the same tokens. The web pages and the API have no login, so keep port 5000 inside your LAN.
 
@@ -35,7 +36,7 @@ In `docker-compose.yml`:
 
 ```diff
 -    image: flobz/psa_car_controller:latest
-+    image: ghcr.io/gsparber/psa_car_controller:4.0.0-next
++    image: ghcr.io/gsparber/psa_car_controller:4.1.0-next
 ```
 
 ```
@@ -51,22 +52,23 @@ docker run -d --name psa_car_controller1 \
   --publish 5000:5000 \
   -v /host_path/config:/config \
   --restart unless-stopped \
-  ghcr.io/gsparber/psa_car_controller:4.0.0-next
+  ghcr.io/gsparber/psa_car_controller:4.1.0-next
 ```
 
-The header and Settings show the commit of the image. Please name it in your feedback.
+Settings, and the sidebar on a big screen, show the version of the image. Please name it in your feedback.
 
-A versioned tag such as `4.0.0-next` stays on one build, and [Renovate](https://docs.renovatebot.com/) proposes the next version (`4.0.1-next`) when there is one. The tag `next` (and `next-slim`) always moves to the newest version: with it, run `docker compose pull` and `docker compose up -d` again to update.
+A versioned tag such as `4.1.0-next` stays on one build, and [Renovate](https://docs.renovatebot.com/) proposes the next version (`4.1.1-next`) when there is one. The tag `next` (and `next-slim`) always moves to the newest version: with it, run `docker compose pull` and `docker compose up -d` again to update.
 
 ### What changes in your data
 
 | File | Change | Can v3.7.10 still use it? |
 |---|---|---|
 | `info.db` | Table `battery_soh`: unique per date instead of per value, so that a SOH value can be recorded again. Migrated at the first start, no rows are lost, and PSACC saves `info_backup_<date>.db` in the config folder first | Yes, it reads and writes the migrated database |
+| `info.db` | New table `events`: the Activity of the last 90 days | Yes, it ignores the table |
 | `cars.json` | New field `precond_programs` | **No**, it finds no car in this file, see below |
 | `config.ini` | New sections and options | Yes |
 
-Checked offline with the images and sample data (v3.7.10 → `next` → v3.7.10), not yet with a real account. Versions older than v3.7.10 were not tested.
+Checked offline with the images and sample data (v3.7.10 → `next` → v3.7.10), not yet with a real account. 4.1.0 only adds the table `events`, which older versions leave alone. Versions older than v3.7.10 were not tested.
 
 ### Go back to the release
 
@@ -85,7 +87,9 @@ Don't restore `config.json` or `otp.bin`: the tokens change while PSACC runs, an
 I test it with a Peugeot e-208, but it works with other PSA vehicles (Citroen, Opel, Vauxhall, DS).
 
 With this app you will be able to:
+ - use it from a phone or a big screen, in light or dark mode
  - get the status of the car (battery level for electric vehicle, position ... )
+ - see the estimated battery level while charging, between two reports of the car
  - start and stop the charge
  - set a charge threshold to limit the battery level to a certain percentage
  - set a stop hour to charge your vehicle only on off-peak hours
@@ -100,6 +104,7 @@ With this app you will be able to:
  - get car charging CO2 emission
  - get car charging price
  - send live data to ABetterRoutePlanner
+ - see what happened in the last 90 days: charges, trips, climate, commands and problems
 
 The official API is documented [here](https://developer.groupe-psa.io/webapi/b2c/quickstart/connect/#article) but it is not totally up to date, and contains some errors. 
 
@@ -160,4 +165,4 @@ If you want to thank me for my work :smile:
 - thanks to @tamcore for https://github.com/tamcore/stelloauth 
 
 ## Before merging upstream
-The release pipeline publishes the images to the GHCR of this fork. Switch it back to Docker Hub first, see the TODO at the top of [release.yml](.github/workflows/release.yml). Then remove the NEXT title, the test note, the demo GIFs, "How to test `next`" and this section.
+The release pipeline publishes the images to the GHCR of this fork. Switch it back to Docker Hub first, see the TODO at the top of [release.yml](.github/workflows/release.yml). Then remove the NEXT title, the test note, the demo pictures, "How to test `next`" and this section.
