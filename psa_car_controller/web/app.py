@@ -19,6 +19,7 @@ except ImportError:
     from werkzeug import DispatcherMiddleware
 
 from psa_car_controller.common import language
+from psa_car_controller.common.build_version import build_id
 from psa_car_controller.common.mylogger import file_handler
 
 # pylint: disable=invalid-name
@@ -144,6 +145,8 @@ class PwaDash(Dash):
             f'<link rel="icon" type="image/png" sizes="192x192" href="{self.get_asset_url("images/icon-192.png")}">',
             THEME_SCRIPT,
             self._language_meta(),
+            # the build of this page: pwa.js offers to reload when the service worker comes with another one
+            f'<meta name="psacc-build" content="{escape(build_id())}">',
             language_script(),
         ])
         return super().interpolate_index(**kwargs)

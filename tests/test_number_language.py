@@ -136,9 +136,10 @@ class TestLabelOnTheServer(unittest.TestCase):
         self.assertEqual("Battery – percent, range – km", label["data-label"])
         self.assertEqual(label["data-label"], label["aria-label"])
 
-    def test_home_ring_says_it_in_the_display_unit(self):
-        props_of_ring = props(get_web_view("home")._soc_ring(59, 2000, "mi"))  # pylint: disable=protected-access
-        self.assertEqual("Battery {59} percent, range {1243} mi", props_of_ring["data-label"])
+    def test_home_level_says_it_in_the_display_unit(self):
+        from psa_car_controller.web.view import ui as view_ui  # pylint: disable=import-outside-toplevel
+        props_of_level = props(view_ui.level_block(59, 2000, "mi").children[0])
+        self.assertEqual("Battery {59} percent, range {1243} mi", props_of_level["data-label"])
 
 
 @unittest.skipUnless(shutil.which("node"), "needs node")

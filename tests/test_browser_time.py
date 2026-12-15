@@ -63,8 +63,8 @@ class TestPagesLeaveTheDateToTheBrowser(unittest.TestCase):
     def test_estimated_charge_row(self):
         charge = get_web_view("charge")
         row = charge._estimated_charge_row({"start_at": START, "stop_at": STOP, "start_level": 10, "end_level": 20})
-        self.assertEqual([START.isoformat(), STOP.isoformat()], dates(row))
-        self.assertIn("Between", text(row))
+        self.assertEqual([START.isoformat()], dates(row))
+        self.assertIn("between two trips", text(row))
 
     def test_trip_row(self):
         insights = get_web_view("insights")

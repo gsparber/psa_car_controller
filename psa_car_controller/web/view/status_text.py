@@ -123,6 +123,62 @@ def format_age(seconds):
     return f"{hours // 24} days ago"
 
 
+def format_minutes(minutes):
+    """A time span in minutes as "2 h 10 min" / "25 min" / "1 h"; "< 1 min" below a minute, None if unknown."""
+    if not _is_number(minutes):
+        return None
+    minutes = round(minutes)
+    if minutes < 1:
+        return "< 1 min"
+    hours, minutes = divmod(minutes, 60)
+    if hours and minutes:
+        return f"{hours} h {minutes} min"
+    return f"{hours} h" if hours else f"{minutes} min"
+
+
+def auto_stop_eta_text(forecast, now=None):
+    """For the charging line: "auto-stop at 80 % in 25 min" from ChargeControl.forecast, None without one."""
+    if not isinstance(forecast, dict) or not isinstance(forecast.get("at"), datetime) or \
+            not _is_number(forecast.get("limit")):
+        return None
+    limit = f"{forecast['limit']:g} %"
+    left = (forecast["at"] - (now or datetime.now(timezone.utc))).total_seconds() / 60
+    if left <= 0:
+        return f"auto-stop at {limit} now"
+    return f"auto-stop at {limit} in {format_minutes(left)}"
+
+
+def estimated_level(forecast, now=None):
+    """The level the charge is at now by ChargeControl.forecast: the reported level and the speed since it, at
+    most the limit (where it stops) and 100; None without a forecast."""
+    if not isinstance(forecast, dict) or not isinstance(forecast.get("since"), datetime) or \
+            not _is_number(forecast.get("level")) or not _is_number(forecast.get("speed")):
+        return None
+    minutes = max(((now or datetime.now(timezone.utc)) - forecast["since"]).total_seconds() / 60, 0)
+    top = min(forecast["limit"], 100) if _is_number(forecast.get("limit")) else 100
+    return min(forecast["level"] + forecast["speed"] * minutes, max(top, forecast["level"]))
+
+
+MAP_TILE = 256
+MAP_ZOOM = 13
+
+
+def map_tiles(latitude, longitude, zoom=MAP_ZOOM, columns=5, rows=3):
+    """The OSM tiles around a position for the map of the home page: (tiles, x, y) with tiles a list of
+    (column, row, url) of a columns x rows grid with the position in its middle tile, x and y the pixel of the
+    position in that grid. None for a position outside of the map."""
+    if not (_is_number(latitude) and _is_number(longitude)) or not (-85 < latitude < 85 and -180 <= longitude <= 180):
+        return None
+    count = 2 ** zoom
+    lat_rad = math.radians(latitude)
+    tile_x = (longitude + 180) / 360 * count
+    tile_y = (1 - math.asinh(math.tan(lat_rad)) / math.pi) / 2 * count
+    first_x, first_y = int(tile_x) - columns // 2, int(tile_y) - rows // 2
+    tiles = [(column, row, f"https://tile.openstreetmap.org/{zoom}/{(first_x + column) % count}/{first_y + row}.png")
+             for row in range(rows) for column in range(columns) if 0 <= first_y + row < count]
+    return tiles, round((tile_x - first_x) * MAP_TILE), round((tile_y - first_y) * MAP_TILE)
+
+
 def outdated_text(age_seconds):
     """Warning for a status kept because the API stopped answering."""
     age = format_age(age_seconds)

@@ -221,13 +221,20 @@ body {
   margin-top: 1.5rem;
 }
 
+/* sentence case, as the headers of grouped lists on phones: easier to read than spaced capitals */
 .section-title {
-  font-size: 0.8rem;
+  font-size: 0.9rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--bs-secondary-color);
-  margin: 0 0 0.5rem;
+  margin: 0 0 0.5rem 0.25rem;
+}
+
+/* back to the page above, as wide as a finger */
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  text-decoration: none;
 }
 
 .card-block {
@@ -385,70 +392,14 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Home */
-.hero-visual.with-picture {
-  display: grid;
-  grid-template-columns: 1.4fr 1fr;
-  align-items: center;
-  gap: 0.5rem;
-}
-
 .car-picture {
   width: 100%;
   max-height: 11rem;
   object-fit: contain;
 }
 
-.hero-visual.with-picture .soc-ring {
-  width: min(36vw, 9rem);
-}
-
-.hero-visual.with-picture .soc-value {
-  font-size: 1.8rem;
-}
-
-.home-hero {
-  padding: 1rem;
-  margin-bottom: 1rem;
-  border-radius: var(--tile-radius);
-  background: var(--app-card);
-}
-
-.soc-ring {
-  --soc: 0;
-  width: min(60vw, 13rem);
-  aspect-ratio: 1;
-  margin: 1rem auto;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: conic-gradient(var(--bs-success) calc(var(--soc) * 1%), var(--bs-secondary-bg) 0);
-}
-
-.soc-inner {
-  width: 82%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: var(--app-card);
-}
-
-.soc-value {
-  font-size: 2.6rem;
-  font-weight: 600;
-  line-height: 1;
-}
-
-.soc-range {
-  color: var(--bs-secondary-color);
-}
-
-.charging-line {
-  font-weight: 500;
-  color: var(--bs-success-text-emphasis);
+.min-w-0 {
+  min-width: 0;
 }
 
 .status-outdated {
@@ -460,63 +411,18 @@ body {
   background: var(--bs-warning-bg-subtle);
 }
 
-.home-tiles {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
 .remote-hint {
   margin-top: 0.5rem;
 }
 
-.home-tiles + .remote-hint {
-  margin: -0.5rem 0 1rem;
+/* charge page: the fields of the automatic stop fold under their summary */
+.limit-summary {
+  margin-bottom: 0;
+  cursor: pointer;
 }
 
-.home-tile.btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-height: 6.5rem;
-  padding: 0.9rem;
-  text-align: left;
-  border: 0;
-  border-radius: var(--tile-radius);
-  --bs-btn-color: var(--bs-body-color);
-  --bs-btn-bg: var(--app-card);
-  --bs-btn-hover-color: var(--bs-body-color);
-  --bs-btn-hover-bg: var(--app-card);
-  --bs-btn-active-color: var(--bs-body-color);
-  --bs-btn-active-bg: var(--app-card);
-  --bs-btn-disabled-color: var(--bs-body-color);
-  --bs-btn-disabled-bg: var(--app-card);
-}
-
-.home-tile.btn.active {
-  --bs-btn-color: #fff;
-  --bs-btn-bg: var(--bs-primary);
-  --bs-btn-hover-color: #fff;
-  --bs-btn-hover-bg: var(--bs-primary);
-  --bs-btn-active-color: #fff;
-  --bs-btn-active-bg: var(--bs-primary);
-  --bs-btn-disabled-color: #fff;
-  --bs-btn-disabled-bg: var(--bs-primary);
-}
-
-.home-tile .tile-icon {
-  font-size: 1.5rem;
-  margin-bottom: auto;
-}
-
-.home-tile .tile-title {
-  font-weight: 600;
-}
-
-.home-tile .tile-sub {
-  font-size: 0.85rem;
-  opacity: 0.8;
+.limit-details[open] > .limit-summary {
+  margin-bottom: 0;
 }
 
 .app-toast {
@@ -606,24 +512,6 @@ body {
   }
 }
 
-/* Commands can't reach the car without the server */
-.app-offline .home-tile,
-.app-offline .big-button,
-.app-offline #climate-save,
-.app-offline #charge-settings {
-  pointer-events: none;
-  opacity: 0.5;
-}
-
-/* They still tell the state of the car and the settings, which have to stay readable */
-.app-offline .home-tile {
-  opacity: 0.7;
-}
-
-.app-offline .home-tile .tile-sub {
-  opacity: 1;
-}
-
 .app-offline #charge-settings {
   opacity: 0.85;
 }
@@ -669,28 +557,12 @@ body {
   border-radius: 50%;
 }
 
-/* Press feedback on touch */
-.home-tile.btn,
-.big-button,
-.segment,
-.day-chips .btn {
-  transition: transform 0.12s ease, background-color 0.15s ease;
-}
-
-.home-tile.btn:active,
 .big-button:active {
   transform: scale(0.97);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .home-tile.btn,
-  .big-button,
-  .segment,
-  .day-chips .btn {
-    transition: none;
-  }
 
-  .home-tile.btn:active,
   .big-button:active {
     transform: none;
   }
@@ -703,14 +575,8 @@ body {
 }
 
 /* Numbers that update in place shouldn't jitter */
-.stat-value,
-.soc-value,
-.soc-range {
+.stat-value {
   font-variant-numeric: tabular-nums;
-}
-
-[data-bs-theme="dark"] .soc-ring {
-  background: conic-gradient(var(--bs-success) calc(var(--soc) * 1%), #2c2c2e 0);
 }
 
 /* Bootstrap components on the surfaces of the app, the same as Bootstrap in light */
@@ -773,24 +639,48 @@ body {
 }
 
 /* Settings: connection state badges */
-.status-ok,
-.status-warn,
-.status-error {
-  font-size: 0.9rem;
-  font-weight: 500;
+.status-badge {
+  font-size: 0.8rem;
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .status-ok {
   color: var(--bs-success-text-emphasis);
+  background: var(--bs-success-bg-subtle);
 }
 
 .status-warn {
   color: var(--bs-warning-text-emphasis);
+  background: var(--bs-warning-bg-subtle);
 }
 
 .status-error {
   color: var(--bs-danger-text-emphasis);
+  background: var(--bs-danger-bg-subtle);
+}
+
+.status-off {
+  color: var(--bs-secondary-color);
+  background: var(--bs-secondary-bg);
+}
+
+/* a card folded under its summary row, a chevron instead of the triangle */
+.fold > .fold-summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.fold > .fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold .fold-chevron {
+  transition: transform 0.2s;
+}
+
+.fold[open] .fold-chevron {
+  transform: rotate(180deg);
 }
 
 /* Login, OTP: step of a background job */
@@ -911,6 +801,188 @@ body {
   }
 }
 
+/* Grouped lists, each row with a coloured icon tile, the value right, a chevron when it goes somewhere */
+.list-grouped .list-row {
+  gap: 0.75rem;
+  min-height: 2.75rem;
+}
+
+.list-row-sub {
+  font-size: 0.85rem;
+  color: var(--bs-secondary-color);
+}
+
+.list-row-value {
+  flex-shrink: 0;
+  max-width: 55%;
+  color: var(--bs-secondary-color);
+  text-align: right;
+}
+
+.list-row-chevron {
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  color: var(--bs-secondary-color);
+}
+
+/* white symbols on the tiles: each colour keeps 3:1 or more against white, in both themes */
+.icon-tile {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 0.45rem;
+  font-size: 1rem;
+  color: #fff;
+}
+
+.tile-blue { background: #0b5ed7; }
+.tile-green { background: #198754; }
+.tile-orange { background: #b45309; }
+.tile-indigo { background: #6610f2; }
+.tile-teal { background: #0b7285; }
+.tile-gray { background: #6c757d; }
+.tile-red { background: #dc3545; }
+
+/* a count of open problems: black on yellow, 13:1, the number and the aria-label say what it is */
+.badge-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  padding: 0 0.35rem;
+  border-radius: 0.7rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  color: #000;
+  background: #ffc107;
+}
+
+.time-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin-top: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--bs-secondary-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-row-item {
+  white-space: nowrap;
+}
+
+/* 44 px touch targets for the segments, the period and filter chips of every page */
+.segment {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+}
+
+.export-button {
+  min-height: 2.75rem;
+  white-space: nowrap;
+}
+
+.round-button.btn {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1.1rem;
+  background: var(--app-card);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+}
+
+.time-row {
+  margin-top: 0.1rem;
+}
+
+.time-row .time-row-item {
+  white-space: nowrap;
+}
+
+.time-depart {
+  color: var(--bs-link-color);
+}
+
+.row-glyph {
+  margin-right: 0.875rem;
+  font-size: 1.25rem;
+}
+
+.glyph-green { color: var(--bs-success); }
+.glyph-blue { color: var(--bs-link-color); }
+.glyph-gray { color: var(--bs-secondary-color); }
+
+/* A new version of the server is there (pwa.js): above the bottom bar, out of the way of the page */
+.update-note {
+  position: fixed;
+  z-index: 1080;
+  left: 50%;
+  bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + 0.75rem);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: calc(100% - 2rem);
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border-radius: 1.5rem;
+  background: var(--app-card);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.update-note .btn {
+  min-height: 2.25rem;
+  border-radius: 1.125rem;
+  padding: 0 1rem;
+}
+
+/* The automatic stop as three rows (charge._settings) */
+.limit-details > .limit-summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.limit-details > .limit-summary::-webkit-details-marker {
+  display: none;
+}
+
+.limit-details[open] .fold-chevron {
+  transform: rotate(180deg);
+}
+
+.limit-slider {
+  padding: 0.75rem 1rem 0.25rem;
+  border-top: 1px solid var(--app-separator);
+}
+
+.time-pill.form-control {
+  width: auto;
+  min-height: 2.25rem;
+  padding: 0.15rem 0.6rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--app-fill);
+  font-variant-numeric: tabular-nums;
+}
+
+.clear-time.btn {
+  width: 2.25rem;
+  height: 2.25rem;
+  box-shadow: none;
+  background: none;
+  color: var(--bs-secondary-color);
+}
+
 /* Big screens: the pages stop being one phone-wide column. Everything for them stays in this block, so narrower
    screens keep their layout. The wrappers (.page-columns, .page-col) are plain blocks below 992 px. */
 @media (min-width: 992px) {
@@ -970,32 +1042,6 @@ body {
   .page p,
   .remote-hint {
     max-width: 65ch;
-  }
-
-  /* Home: the car on the left, what can be done with it on the right */
-  .home-status {
-    display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-    grid-template-rows: auto 1fr;
-    gap: 1rem 1.5rem;
-    align-items: start;
-  }
-
-  .home-status > .alert {
-    grid-column: 1 / -1;
-  }
-
-  .home-hero {
-    grid-row: 1 / span 2;
-    margin-bottom: 0;
-  }
-
-  .soc-ring {
-    width: 16rem;
-  }
-
-  .hero-visual.with-picture .soc-ring {
-    width: 12rem;
   }
 
   .car-picture {
@@ -1079,13 +1125,6 @@ body {
 
   .log-entry > .d-flex {
     margin-bottom: 0 !important;
-  }
-
-  /* With a mouse a tile answers before the click, as links and list rows do */
-  @media (hover: hover) {
-    .home-tile.btn:not(.active) {
-      --bs-btn-hover-bg: color-mix(in srgb, var(--app-card) 94%, var(--bs-body-color));
-    }
   }
 }
 

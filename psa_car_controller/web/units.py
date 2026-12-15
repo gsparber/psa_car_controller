@@ -5,7 +5,11 @@ import logging
 logger = logging.getLogger(__name__)
 
 KM, MI = "km", "mi"
+# "auto" in config.ini: the unit of the language the browser asks for (miles for the US, the UK, Liberia, Myanmar)
+AUTO = "auto"
 UNITS = {KM: "Kilometres", MI: "Miles"}
+SETTINGS = {AUTO: "Automatic", KM: "km", MI: "mi"}
+MILE_REGIONS = ("US", "GB", "LR", "MM")
 KM_PER_MI = 1.609344
 _ALIASES = {"km": KM, "kms": KM, "kilometer": KM, "kilometers": KM, "kilometre": KM, "kilometres": KM, "metric": KM,
             "mi": MI, "mile": MI, "miles": MI, "imperial": MI}
@@ -26,13 +30,42 @@ def normalize(unit):
     return KM
 
 
+def setting(value):
+    """The setting of config.ini as a key of SETTINGS: AUTO or the unit; anything unknown is km."""
+    if isinstance(value, str) and value.strip().lower() == AUTO:
+        return AUTO
+    return normalize(value)
+
+
+def from_languages(accept_language):
+    """The unit for the languages a browser asks for ("en-GB,en;q=0.9"): miles when the first one with a region is
+    from a country that drives in miles, km otherwise or without a region."""
+    for part in (accept_language or "").split(","):
+        tag = part.split(";")[0].strip().replace("_", "-")
+        region = tag.split("-")[1].upper() if "-" in tag else ""
+        if len(region) == 2:
+            return MI if region in MILE_REGIONS else KM
+    return KM
+
+
+def _browser_unit():
+    """The unit of the browser of the current request; km outside of one (MQTT, Home Assistant, the API)."""
+    from flask import has_request_context, request  # pylint: disable=C0415
+    if not has_request_context():
+        return KM
+    return from_languages(request.headers.get("Accept-Language"))
+
+
 def current():
-    """The unit picked in config.ini; km when the config can't be read."""
+    """The unit picked in config.ini, the one of the browser for "auto"; km when the config can't be read."""
     from psa_car_controller.psacc.application.car_controller import PSACarController  # pylint: disable=C0415
     try:
-        return normalize(PSACarController().config.General.length_unit)
+        value = PSACarController().config.General.length_unit
     except AttributeError:
         return KM
+    if setting(value) == AUTO:
+        return _browser_unit()
+    return normalize(value)
 
 
 def _is_number(value):

@@ -46,6 +46,31 @@ class TestStatusText(unittest.TestCase):
         self.assertIsNone(status_text.position([None, None, None]))
         self.assertIsNone(status_text.position(None))
 
+    def test_format_minutes(self):
+        self.assertEqual("25 min", status_text.format_minutes(24.6))
+        self.assertEqual("2 h 10 min", status_text.format_minutes(130))
+        self.assertEqual("1 h", status_text.format_minutes(60))
+        self.assertEqual("< 1 min", status_text.format_minutes(0.2))
+        self.assertIsNone(status_text.format_minutes(None))
+
+    def test_auto_stop_eta_text(self):
+        now = datetime(2026, 11, 26, 14, 0, tzinfo=timezone.utc)
+        forecast = {"limit": 80, "at": now + timedelta(minutes=25)}
+        self.assertEqual("auto-stop at 80 % in 25 min", status_text.auto_stop_eta_text(forecast, now))
+        forecast["at"] = now - timedelta(minutes=1)
+        self.assertEqual("auto-stop at 80 % now", status_text.auto_stop_eta_text(forecast, now))
+        self.assertIsNone(status_text.auto_stop_eta_text(None, now))
+        self.assertIsNone(status_text.auto_stop_eta_text({"limit": 80}, now))
+
+    def test_map_tiles(self):
+        tiles, x, y = status_text.map_tiles(48.8584, 2.2945, zoom=16)
+        self.assertEqual(15, len(tiles))
+        # the position is in the middle tile of the 5 x 3 grid
+        self.assertTrue(2 * 256 <= x < 3 * 256 and 256 <= y < 2 * 256)
+        self.assertEqual((2, 1, "https://tile.openstreetmap.org/16/33185/22545.png"), tiles[7])
+        self.assertIsNone(status_text.map_tiles(None, 2.0))
+        self.assertIsNone(status_text.map_tiles(89.0, 2.0))
+
 
 if __name__ == "__main__":
     unittest.main()

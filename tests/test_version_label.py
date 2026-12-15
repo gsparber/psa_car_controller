@@ -48,7 +48,7 @@ class TestVersionLabel(unittest.TestCase):
     def more(self, version, git_version="", repo=""):
         package, env = build(version, git_version, repo)
         with package, env:
-            return self.settings._more()
+            return self.settings._about()
 
     def tag_links(self, component):
         return [a.href for a in anchors(component) if str(getattr(a, "href", "")).startswith("https://")]

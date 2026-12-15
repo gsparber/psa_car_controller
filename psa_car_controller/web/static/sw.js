@@ -1,6 +1,10 @@
 /* PSACC service worker: app shell offline, last known page content when the server can't be reached.
    Commands are never answered from the cache. */
-const CACHE = 'psacc-v3'
+const CACHE_VERSION = 'psacc-v41'
+// the version of the server, written in by api.service_worker: a new build is a new worker and a new cache, the
+// browser installs it on its next check, the page offers to reload (pwa.js)
+const BUILD = 'dev'
+const CACHE = CACHE_VERSION + '-' + BUILD
 const BASE = new URL('./', self.location).pathname
 // Only these Dash callbacks may fall back to a cached answer: they render pages, they don't send anything to the car
 const CACHEABLE_OUTPUTS = ['page-content.children']
@@ -13,7 +17,10 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys()
     .then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key))))
-    .then(() => self.clients.claim()))
+    .then(() => self.clients.claim())
+    // the pages compare it with their own build (pwa.js): an older page offers to reload
+    .then(() => self.clients.matchAll())
+    .then(clients => clients.forEach(client => client.postMessage({ type: 'psacc-build', build: BUILD }))))
 })
 
 function isOk (response) {

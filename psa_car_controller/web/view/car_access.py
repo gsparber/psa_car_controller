@@ -58,6 +58,26 @@ def remote_ready():
     return bool(app().remote_control and getattr(app().myp, "remote_client", None))
 
 
+def watch_only():
+    """Started to watch only (--remote-disable, --offline): no command buttons at all, a "Remote off" badge.
+    Remote control on but not set up yet keeps its buttons, locked, with the way to the setup."""
+    return not read(lambda: app().remote_control, True)
+
+
+def remote_off_hidden():
+    """Watching only, and Settings says not to show it on the Car page."""
+    return watch_only() and read(lambda: app().config.General.hide_remote_off, False) is True
+
+
+def remote_off_badge():
+    """The badge of the watch-only mode, its reason as its title; None when hidden in Settings."""
+    if not watch_only() or remote_off_hidden():
+        return None
+    return html.Span([html.I(className="bi bi-eye me-1", **{"aria-hidden": "true"}), "Remote off"],
+                     className="badge rounded-pill text-bg-secondary remote-off-badge",
+                     title="Started to watch only: PSACC sends no commands to the car")
+
+
 def remote_hint(ready):
     """Why the remote commands are locked, None when they aren't."""
     if ready:
@@ -81,6 +101,36 @@ def read(getter, default=None):
     return default if value is None else value
 
 
+def forecast_of(vin):
+    """The estimate of the charge going on (ChargeControl.forecast), None without charge control or a limit."""
+    chc = read(lambda: app().chc.get(vin))
+    car = read(lambda: app().myp.vehicles_list.get_car_by_vin(vin))
+    if chc is None or car is None or car.status is None:
+        return None
+    try:
+        return chc.forecast(car.status)
+    except (AttributeError, TypeError, ValueError):
+        logger.debug("No forecast for %s", vin, exc_info=True)
+        return None
+
+
+def charge_start_of(vin):
+    """(start, level at the start) of the charge of the car going on, from the database; None without one."""
+    import sqlite3  # pylint: disable=import-outside-toplevel
+    from psa_car_controller.psacc.repository.db import Database  # pylint: disable=import-outside-toplevel
+    try:
+        row = Database.get_db().execute(
+            "SELECT start_at, start_level FROM battery WHERE VIN = ? AND stop_at IS NULL ORDER BY start_at DESC "
+            "LIMIT 1", (vin,)).fetchone()
+    except (sqlite3.Error, OSError, RuntimeError):
+        logger.debug("No start of the charge of %s", vin, exc_info=True)
+        return None
+    if not row or not isinstance(row[0], datetime):
+        return None
+    start = row[0] if row[0].tzinfo else row[0].replace(tzinfo=timezone.utc)
+    return start, row[1]
+
+
 def is_charging(car):
     return read(lambda: car.status.get_energy("Electric").charging.status) == "InProgress"
 
@@ -90,11 +140,12 @@ def is_preconditioning(car):
     return status is not None and status != "Disabled"
 
 
-def car_select(select_id):
-    """Car picker, hidden with a single car. persistence keeps the choice per page across visits."""
+def car_select(select_id, hidden=False):
+    """Car picker, hidden with a single car. persistence keeps the choice per page across visits. A hidden one
+    follows the picker of the page it is part of (the sheets of the Car page, follow_car)."""
     cars = app().myp.vehicles_list
-    return dbc.Select(id=select_id, value=cars[0].vin, persistence=True, persistence_type="local",
-                      className="mb-3" if len(cars) > 1 else "d-none",
+    return dbc.Select(id=select_id, value=cars[0].vin, persistence=not hidden, persistence_type="local",
+                      className="mb-3" if len(cars) > 1 and not hidden else "d-none",
                       options=[{"label": car.label or car.vin, "value": car.vin} for car in cars])
 
 
@@ -226,9 +277,11 @@ def _send_command(remote, action, car: Car):
     raise ValueError(f"unknown action {action}")
 
 
-def action_button(action, vin, children, **kwargs):
-    """Button that sends a remote command; the shared callback below handles every page."""
-    return dbc.Button(children, id={"type": ACTION, "action": action, "vin": vin}, n_clicks=0, **kwargs)
+def action_button(action, vin, children, place="page", **kwargs):
+    """Button that sends a remote command; the shared callback below handles every page. place tells apart the same
+    command shown twice at once, like the refresh on the map and the one in the sidebar."""
+    return dbc.Button(children, id={"type": ACTION, "action": action, "vin": vin, "place": place}, n_clicks=0,
+                      **kwargs)
 
 
 def command_status():
@@ -296,7 +349,7 @@ def follow_command(_, sent):
 
 
 @dash_app.callback(*ui.toast_outputs(), Output(PENDING_STORE, "data"), Output(COMMAND_STORE, "data"),
-                   Input({"type": ACTION, "action": ALL, "vin": ALL}, "n_clicks"),
+                   Input({"type": ACTION, "action": ALL, "vin": ALL, "place": ALL}, "n_clicks"),
                    State(PENDING_STORE, "data"),
                    prevent_initial_call=True)
 def run_action(_clicks, pending):

@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from psa_car_controller.psa.oauth2_client import OAuthError
 
 from psa_car_controller.common import events
+from psa_car_controller.common.build_version import build_id
 from psa_car_controller.common.utils import AuthenticationRequiredException, RateLimitException, \
     validate_preconditioning_programs
 from urllib3.exceptions import HTTPError
@@ -443,7 +444,14 @@ def vehicle_picture(vin):
 # The service worker must be served from the app root, its scope can't be wider than its own path
 @app.route('/sw.js')
 def service_worker():
-    response = send_file(os.path.join(os.path.dirname(__file__), "..", "static", "sw.js"),
-                         mimetype="text/javascript", max_age=0)
+    """The worker with the version of the server in it: each build changes its bytes, so browsers install the new
+    worker (and its new cache) by themselves, without a cache name to change by hand."""
+    with open(os.path.join(os.path.dirname(__file__), "..", "static", "sw.js"), encoding="utf-8") as file:
+        script = file.read().replace("const BUILD = 'dev'", f"const BUILD = {json.dumps(_build_id())}", 1)
+    response = FlaskResponse(script, mimetype="text/javascript")
     response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+def _build_id():
+    return build_id()

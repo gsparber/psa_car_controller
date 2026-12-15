@@ -136,7 +136,7 @@ class TestActionCallback(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def click(self, action="refresh"):
-        button = {"type": self.car_access.ACTION, "action": action, "vin": VIN}
+        button = {"type": self.car_access.ACTION, "action": action, "vin": VIN, "place": "page"}
         key = next(key for key in web_app.dash_app.callback_map
                    if f"{self.car_access.COMMAND_STORE}.data" in key and f"{self.car_access.PENDING_STORE}.data" in key)
         outputs = [dict(zip(("id", "property"), output.rsplit(".", 1))) for output in key.strip(".").split("...")]

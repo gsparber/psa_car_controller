@@ -79,7 +79,11 @@ const LOCAL_TIME_FORMATS = {
     }
     return date.toLocaleString(language(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   },
-  locale: date => `${date.toLocaleTimeString(language())} ${date.toLocaleDateString(language())}`
+  locale: date => `${date.toLocaleTimeString(language())} ${date.toLocaleDateString(language())}`,
+  // the hour alone, in a list grouped by day
+  time: date => date.toLocaleTimeString(language(), { hour: '2-digit', minute: '2-digit' }),
+  // the day alone: en-GB "Tue 24 Nov", de-AT "Di., 24. Nov."
+  date: date => date.toLocaleDateString(language(), { weekday: 'short', day: 'numeric', month: 'short' })
 }
 
 function localTimeText (value, format) {
@@ -137,7 +141,7 @@ function localizePage (root) {
 
 // dcc.Link has no aria props: the tab of the page tells screen readers too, not only by its color
 function markCurrentTab (root) {
-  root.querySelectorAll('.top-nav-link, .bottom-nav-link').forEach(function (link) {
+  root.querySelectorAll('.top-nav-link, .bottom-nav-link, .side-nav-link').forEach(function (link) {
     if (link.classList.contains('active')) {
       link.setAttribute('aria-current', 'page')
     } else {
@@ -739,4 +743,144 @@ function filterAndSort (data, range, figures, p, log, sort, config, userViews = 
     updateCardsValue(longTrips)
   }
   return mapVisible ? outFigures : [...outFigures.slice(0, others), ...noUpdates(figures.maps.length)]
+}
+
+// The words under the battery bar sit under their point; on a narrow bar two can meet: the later one gives way
+function fitBarNotes (root) {
+  Array.from(root.querySelectorAll('.battery-bar-notes')).forEach(function (row) {
+    let last = null
+    Array.from(row.children).forEach(function (note) {
+      note.style.visibility = ''
+      const box = note.getBoundingClientRect()
+      if (last && box.left < last.right + 8) {
+        note.style.visibility = 'hidden'
+      } else {
+        last = box
+      }
+    })
+  })
+}
+
+if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+  const fitAll = () => fitBarNotes(document)
+  new MutationObserver(fitAll).observe(document.documentElement, { childList: true, subtree: true })
+  if (window.addEventListener) window.addEventListener('resize', fitAll)
+}
+
+// Sheets of the Car page (ui.sheet): open while the address ends in #charge or #climate, or the page was reached at
+// /charge or /climate. The state sits on <html data-sheet>, out of reach of React: a poll that renders the page again
+// keeps the sheet open. Esc and the backdrop close it; the focus goes to its title and back to what opened it.
+function sheetWanted (location, has) {
+  const hash = location.hash.replace('#', '')
+  if (hash) return has(hash) ? hash : null
+  const match = location.pathname.match(/\/(charge|climate)\/?$/)
+  return match && has(match[1]) ? match[1] : null
+}
+
+function openSheets () {
+  const root = document.documentElement
+  let opener = null
+  const has = name => document.getElementById('sheet-' + name) !== null
+  const sync = () => {
+    const name = sheetWanted(window.location, has)
+    const current = root.getAttribute('data-sheet')
+    if (name === current) return
+    if (name) {
+      if (!current) opener = document.activeElement
+      root.setAttribute('data-sheet', name)
+      const title = document.getElementById('sheet-' + name + '-title')
+      if (title) title.focus()
+    } else {
+      root.removeAttribute('data-sheet')
+      if (opener && document.contains(opener)) opener.focus({ preventScroll: true })
+      opener = null
+    }
+  }
+  window.addEventListener('hashchange', sync)
+  window.addEventListener('popstate', sync)
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && root.getAttribute('data-sheet')) window.location.hash = 'car'
+  })
+  swipeSheets(root)
+  touchCharts()
+  // Dash renders the page after the load and again on each change of the address
+  new MutationObserver(sync).observe(document.body, { childList: true, subtree: true })
+  sync()
+}
+
+// The small charts of Insights: Plotly holds back every touch on a chart (to drag it), the page couldn't be scrolled
+// from there on an iPhone. The touch goes past Plotly instead; a tap without moving shows the value as a mouse would.
+function touchCharts () {
+  let start = null
+  document.addEventListener('touchstart', event => {
+    const layer = event.target.closest && event.target.closest('.mini-chart .nsewdrag')
+    if (!layer || event.touches.length !== 1) return
+    event.stopPropagation()
+    start = { layer, x: event.touches[0].clientX, y: event.touches[0].clientY }
+  }, { capture: true, passive: true })
+  document.addEventListener('touchend', event => {
+    if (!start) return
+    const { layer, x, y } = start
+    start = null
+    const touch = event.changedTouches[0]
+    if (!touch || Math.abs(touch.clientX - x) > 10 || Math.abs(touch.clientY - y) > 10) return
+    layer.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y }))
+  }, { capture: true, passive: true })
+}
+
+// A swipe down closes the sheet: far enough (a third of the panel, at most 160 px), or a quick flick
+function sheetSwipeCloses (dy, ms, height) {
+  return dy > Math.min(160, height / 3) || (dy > 40 && dy / Math.max(ms, 1) > 0.6)
+}
+
+// Swipe a sheet down to close it, on phones, from its head or once its content is scrolled to the top. The panel
+// follows the finger; let go short of the mark and it goes back.
+function swipeSheets (root) {
+  const phone = window.matchMedia('(max-width: 991.98px)')
+  let drag = null
+  document.addEventListener('touchstart', event => {
+    const panel = event.target.closest && event.target.closest('.sheet-panel')
+    if (!panel || !phone.matches || !root.getAttribute('data-sheet') || event.touches.length !== 1) return
+    const fromHead = event.target.closest('.sheet-head') && !event.target.closest('.sheet-close')
+    // at the top: Safari bounces below 0, and a scroll that just ended can stop a pixel short
+    if (!fromHead && panel.scrollTop > 1) return
+    drag = { panel, y: event.touches[0].clientY, at: Date.now(), dy: 0, fromHead }
+  }, { passive: true })
+  document.addEventListener('touchmove', event => {
+    if (!drag) return
+    const dy = event.touches[0].clientY - drag.y
+    // up, or the content scrolled meanwhile: the panel scrolls as usual
+    if (dy <= 0 || (!drag.fromHead && drag.panel.scrollTop > 1)) {
+      if (drag.dy) drag.panel.style.transform = ''
+      drag.dy = 0
+      return
+    }
+    // Safari may not let the move be held back (it decided to scroll); at the top of the content that scroll goes
+    // nowhere (overscroll-behavior: none), so the sheet still follows the finger
+    if (event.cancelable) event.preventDefault()
+    drag.dy = dy
+    drag.panel.style.transition = 'none'
+    drag.panel.style.transform = 'translateY(' + dy + 'px)'
+  }, { passive: false })
+  const end = () => {
+    if (!drag) return
+    const { panel, dy, at } = drag
+    drag = null
+    panel.style.transition = ''
+    if (dy && sheetSwipeCloses(dy, Date.now() - at, panel.offsetHeight)) {
+      panel.style.transform = 'translateY(100%)'
+      window.location.hash = 'car'
+      // the stylesheet takes over once the sheet is closed
+      setTimeout(() => { panel.style.transform = '' }, 300)
+    } else {
+      panel.style.transform = ''
+    }
+  }
+  document.addEventListener('touchend', end)
+  document.addEventListener('touchcancel', end)
+}
+
+if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+  if (document.body) openSheets()
+  else document.addEventListener('DOMContentLoaded', openSheets)
 }

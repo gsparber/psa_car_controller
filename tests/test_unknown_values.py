@@ -61,9 +61,11 @@ class TestServerNumbers(unittest.TestCase):
         self.assertIsNone(status_text.charge_power_kw(NAN, 50, 50, 100))
         self.assertIsNone(status_text.charge_power_kw(INFINITY, 50, 50, 100))
 
-    def test_home_ring_without_a_level(self):
-        ring = get_web_view("home")._soc_ring(None, None)
-        self.assertNotIn("None", ring.to_plotly_json()["props"]["aria-label"])
+    def test_home_level_without_a_level(self):
+        block = ui.level_block(None, None)
+        labels = [getattr(part, "aria-label", "") for part in block.children if part is not None]
+        self.assertTrue(all(labels))
+        self.assertFalse([label for label in labels if "None" in label])
 
 
 @unittest.skipUnless(shutil.which("node"), "needs node")
@@ -214,9 +216,8 @@ class TestLocalizedPages(unittest.TestCase):
                 self.assertIn("–", text(tabs))
 
     def test_battery_on_the_home_page(self):
-        home = get_web_view("home")
-        self.assertEqual(["81"], local_numbers(home._soc_ring(81, None)))
-        self.assertIn("–", text(home._soc_ring(None, None)))
+        self.assertEqual(["81"], local_numbers(ui.level_block(81, None).children[0]))
+        self.assertIn("–", text(ui.level_block(None, None)))
 
     def test_battery_on_the_charge_page(self):
         charge = get_web_view("charge")
@@ -225,7 +226,9 @@ class TestLocalizedPages(unittest.TestCase):
         with patch.object(charge, "remote_ready", return_value=True), \
                 patch.object(charge, "is_charging", return_value=False), \
                 patch.object(charge, "is_pending", return_value=False), \
-                patch.object(charge, "read", return_value=None):
+                patch.object(charge, "read", return_value=None), \
+                patch.object(charge, "auto_stop_state", return_value=None), \
+                patch.object(charge.home, "charge_times", return_value=None):
             self.assertEqual(["81"], local_numbers(charge._status(self.car, None)))
 
     def test_next_service_on_the_home_page(self):
@@ -237,7 +240,7 @@ class TestLocalizedPages(unittest.TestCase):
                 patch.object(home, "app", return_value=state), \
                 patch.object(self.car, "has_battery", return_value=False), \
                 patch.object(home, "read", return_value=None):
-            self.assertEqual(["12000", "150"], local_numbers(home._info(self.car)))
+            self.assertEqual(["150", "12000"], local_numbers(home._facts(self.car)))
 
 
 if __name__ == "__main__":
