@@ -10,6 +10,7 @@ from typing import Optional
 from .charge_control import ChargeControls
 from .charging import Charging
 from .ha_mqtt import HomeAssistantMqtt, parse_settings
+from psa_car_controller.common import events
 from psa_car_controller.common.sensitive_filter import sensitive_filter
 from psa_car_controller.psacc.model.car import describe_cars
 from psa_car_controller.psacc.repository.config_repository import ConfigRepository
@@ -80,25 +81,35 @@ class PSACarController(metaclass=Singleton):
     def __start_remote_control(self):
         if self.args.remote_disable:
             logger.info("mqtt disabled")
+            if self.args.charge_control:
+                # the charges are still followed and estimated, the charge page shows what a stop would do
+                logger.info("charge control without remote control: watching only, no stop is sent")
+                try:
+                    self.__start_charge_control(watch_only=True)
+                except (OSError, ValueError, TypeError):
+                    logger.exception("Can't load the charge control %s", self.args.charge_control)
         elif not self.args.web_conf or path.isfile(OTP_CONFIG_NAME):
             if self.myp.remote_client.mqtt_client is not None:
                 self.myp.remote_client.stop()
             try:
                 self.myp.remote_client.start()
                 if self.args.charge_control:
-                    chc = ChargeControls.load_config(self.myp, name=self.args.charge_control)
-                    # called again after a login or an OTP config: the previous charge controls must stop
-                    if self.chc is not None:
-                        self.chc.stop()
-                    self.chc = chc
-                    self.chc.init()
-                    self.myp.start_refresh_thread()
+                    self.__start_charge_control(watch_only=False)
             except (socket.timeout, ConnectionResetError):
                 logger.exception(
                     "Can't connect to mqtt broker your are not connected to internet or PSA MQTT server is "
                     "down !")
             except ConfigException as e:
                 logger.error("start_remote_control failed redo otp config: %s", e)
+
+    def __start_charge_control(self, watch_only):
+        chc = ChargeControls.load_config(self.myp, name=self.args.charge_control, watch_only=watch_only)
+        # called again after a login or an OTP config: the previous charge controls must stop
+        if self.chc is not None:
+            self.chc.stop()
+        self.chc = chc
+        self.chc.init()
+        self.myp.start_refresh_thread()
 
     def load_app(self) -> bool:
         with self._services_lock:
@@ -126,6 +137,8 @@ class PSACarController(metaclass=Singleton):
             raise FileNotFoundError(self.config_name)
         if not Database.check_db_access():
             sys.exit(1)
+        # the events of the Activity page outlive a restart, a crash or a power cut
+        events.EVENTS.attach_file(Database.DEFAULT_DB_FILE)
         self.myp.set_record(self.args.record)
         Charging.elec_price = self.config.Electricity_config
         if self.args.offline:

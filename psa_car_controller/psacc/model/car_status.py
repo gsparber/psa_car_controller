@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime, timezone
 
+from psa_car_controller.common.utils import parse_hour
 from psa_car_controller.psa.connected_car_api import Battery
 from psa_car_controller.psa.connected_car_api.models.energy import Energy
 from psa_car_controller.psa.connected_car_api.models.energy_charging import EnergyCharging
@@ -93,6 +94,17 @@ def _number(value):
     return f"{value:g}" if isinstance(value, float) else str(value)
 
 
+def _duration_text(iso) -> str:
+    """The ISO 8601 duration of the car ("PT1H20M") as "1 h 20 min"; as it came when it can't be read."""
+    try:
+        parts = parse_hour(iso)
+        hours, minutes = parts[0], parts[1]
+    except (AttributeError, TypeError, ValueError):
+        return str(iso)
+    return " ".join(part for part in (f"{hours} h" if hours else "", f"{minutes} min" if minutes else "")
+                    if part) or "0 min"
+
+
 def _age_text(minutes: int) -> str:
     if minutes < 120:
         return f"{minutes} min"
@@ -126,7 +138,7 @@ def status_summary(status) -> str:
             if charging.charging_rate:
                 parts.append(f"rate {charging.charging_rate}")
             if charging.remaining_time:
-                parts.append(f"remaining {charging.remaining_time}")
+                parts.append(f"remaining {_duration_text(charging.remaining_time)}")
         updated_at = electric.updated_at
     else:
         updated_at = status_updated_at(status)

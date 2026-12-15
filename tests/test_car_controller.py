@@ -68,6 +68,46 @@ class TestStartRemoteControl(unittest.TestCase):
         self.assertEqual([running.get(VIN).process], self.app.myp.info_callback)
 
 
+class TestChargeControlWithoutRemote(TestStartRemoteControl):
+    """--remote-disable with -c: the charges are followed and estimated, no command can be sent."""
+
+    def setUp(self):
+        super().setUp()
+        self.app.args.remote_disable = True
+
+    def test_watches_only(self):
+        self.write_charge_config(80)
+        self.app.start_remote_control()
+        charge_control = self.app.chc.get(VIN)
+        self.assertTrue(charge_control.watch_only)
+        self.assertEqual([charge_control.process], self.app.myp.info_callback)
+        self.app.myp.start_refresh_thread.assert_called_once_with()
+        self.app.myp.remote_client.start.assert_not_called()
+
+    def test_unreadable_config_keeps_running_charge_control(self):
+        # logged instead of raised: the start doesn't depend on the charge control without remote
+        self.write_charge_config(80)
+        self.app.start_remote_control()
+        running = self.app.chc
+        with open(self.charge_config, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        with self.assertLogs("psa_car_controller.psacc.application.car_controller", "ERROR"):
+            self.app.start_remote_control()
+        self.assertIs(running, self.app.chc)
+        self.assertEqual([running.get(VIN).process], self.app.myp.info_callback)
+
+    def test_missing_config_doesnt_stop_the_start(self):
+        with self.assertLogs("psa_car_controller.psacc.application.car_controller", "ERROR"):
+            self.app.start_remote_control()
+        self.assertIsNone(self.app.chc)
+
+    def test_with_remote_it_stops(self):
+        self.app.args.remote_disable = False
+        self.write_charge_config(80)
+        self.app.start_remote_control()
+        self.assertFalse(self.app.chc.get(VIN).watch_only)
+
+
 class TestLoadAppAgain(unittest.TestCase):
     """load_app runs at startup and again after each login from the config web page."""
 

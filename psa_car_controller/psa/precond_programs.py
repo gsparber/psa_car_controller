@@ -67,6 +67,26 @@ def program_text(program) -> str:
     return f"{days_text(program['day'])} · {program['hour']:02d}:{program['minute']:02d}"
 
 
+def next_start(programs, now):
+    """The next time an active program starts the climate, after now (a local, aware datetime); None without one.
+    The car keeps the programs in its own local time, as now is."""
+    from datetime import timedelta  # pylint: disable=import-outside-toplevel
+    starts = []
+    for key in KEYS:
+        program = (programs or {}).get(key) or {}
+        if not program.get("on") or not is_set(program):
+            continue
+        for ahead in range(8):
+            day = now + timedelta(days=ahead)
+            if not program["day"][day.weekday()]:
+                continue
+            start = day.replace(hour=program["hour"], minute=program.get("minute", 0), second=0, microsecond=0)
+            if start > now:
+                starts.append(start)
+                break
+    return min(starts) if starts else None
+
+
 def build(on_flags, times, day_lists) -> dict:
     """Programs from the form values, one entry per program. A program without time or day is stored as unset."""
     programs = {}

@@ -106,6 +106,9 @@ class ChargeControl:
         self._speed_factor = 1.0
         self._speed_factor_source = "not learned yet"
         self._state = None
+        # remote control off: the charge is followed and estimated, nothing is sent to the car
+        self.watch_only = False
+        self._would_stop_noted = False
 
     def set_estimate(self, estimate, stop_margin=0):
         """estimate: stop when the level estimated between two reports reaches the limit. Without it, stop_margin %
@@ -333,6 +336,27 @@ class ChargeControl:
                      minutes, lead, self.percentage_threshold)
         return estimated
 
+    def forecast(self, vehicle_status):
+        """The estimate of the charge going on, for the charge page: the level, since when the car reports it, the
+        speed in % per minute and where it comes from, the limit and when it is reached; None without a limit or
+        a speed. With the estimate off too: it shows how close the stop at the report of the limit will be."""
+        if self.percentage_threshold >= 100 or self._charging_status(vehicle_status) != INPROGRESS:
+            return None
+        electric = vehicle_status.get_energy('Electric')
+        level, since = electric.level, electric.updated_at
+        if not isinstance(level, (int, float)) or not isinstance(since, datetime):
+            return None
+        if self._speed_factor_source == "not learned yet":
+            self.learn_speed_factor()
+        speed, source = self._percent_per_minute(electric)
+        if speed is None or speed <= 0:
+            return None
+        if self._level_points and self._level_points[-1][1] == level:
+            since = min(since, self._level_points[-1][0])
+        limit = self.stop_level()
+        return {"level": level, "since": since, "speed": speed, "source": source, "limit": limit,
+                "at": since + timedelta(minutes=max(limit - level, 0) / speed)}
+
     def _late_retry_due(self, now_utc: datetime):
         if self.retry_count >= self.MAX_STOP_ATTEMPTS:
             return False
@@ -470,11 +494,7 @@ class ChargeControl:
             outdated = car.status_outdated
             stale = self._charge_status_stale(vehicle_status, status)
             has_threshold = self.percentage_threshold < 100
-            estimated = None
-            if status == INPROGRESS and not outdated and not stale:
-                estimated = self._follow_charge(vehicle_status, has_threshold)
-            elif status != INPROGRESS:
-                self._level_points = []
+            estimated = self._follow_status(vehicle_status, status, has_threshold, outdated or stale)
             # An outdated level says nothing: the car may have been driven and plugged in again since
             # (and mqtt reports that charge but no level), so nothing is decided from it until the
             # API answers. It only ever hides a reached threshold, while the car is woken up to fix that.
@@ -485,6 +505,10 @@ class ChargeControl:
                 logger.info("charging status of %s is %s, battery level: %s%s%s", self.vin, status, level,
                             "" if estimated is None else f" (estimated {estimated:.1f})",
                             " (too old to decide from)" if stale else "")
+            if self.watch_only:
+                self._watch(status, level, estimated, hit_threshold, outdated or stale)
+                return
+            if status == INPROGRESS:
                 self.force_update(vehicle_status, outdated, stale)
                 sent = self._control_limit(level, estimated, hit_threshold, outdated or stale)
                 if self._next_stop_hour is not None and not sent:
@@ -523,6 +547,13 @@ class ChargeControl:
             logger.error("Can't send the new charge hour of %s, the car may start charging", self.vin)
             events.record(events.CHARGE_CONTROL, "The charge hour couldn't be postponed: not sent",
                           vin=self.vin, level=logging.ERROR)
+
+    def _follow_status(self, vehicle_status, status, has_threshold, too_old):
+        """The estimated level during a charge (None without one), the levels are forgotten when it ends."""
+        if status != INPROGRESS:
+            self._level_points = []
+            return None
+        return None if too_old else self._follow_charge(vehicle_status, has_threshold)
 
     def _follow_charge(self, vehicle_status, has_threshold):
         """A new status of the charge: keep its level, the estimated level when it's on (else None)."""
@@ -573,6 +604,30 @@ class ChargeControl:
             text += " (the level is too old to decide from, the car is woken up)"
         return text
 
+    def _watch(self, status, level, estimated, hit_threshold, too_old):
+        """Remote control is off: what the automatic stop would do, without a command to the car (no stop, no
+        wakeup, no change of the charge hour). When it would have stopped is recorded once per charge."""
+        if status != INPROGRESS:
+            if status is not None and not too_old:
+                self._would_stop_noted = False
+                if (self._state or {}).get("phase") == WATCHING:
+                    self._state = None
+            return
+        has_threshold = self.percentage_threshold < 100
+        if not has_threshold and self._next_stop_hour is None:
+            return
+        if has_threshold and hit_threshold and not self._would_stop_noted:
+            self._would_stop_noted = True
+            events.record(events.CHARGE_CONTROL, "Would stop now (battery %s %%%s), not sent: remote control is off",
+                          level, "" if estimated is None else f", estimated {estimated:.1f} %", vin=self.vin)
+        text = self._watching_text(level, estimated, False)
+        if too_old:
+            text += " (the level is too old to decide from)"
+        elif has_threshold and hit_threshold:
+            text += ", the limit is reached"
+        self._set_state(WATCHING, REASON_LIMIT if has_threshold else REASON_STOP_HOUR,
+                        text + " (remote control is off: watching only, no stop is sent)")
+
     def _charge_ended(self, status, level):
         """The car doesn't charge anymore: a stop that couldn't be confirmed is now, a charge that ended on its own
         is noted."""
@@ -588,7 +643,8 @@ class ChargeControl:
         chd = copy(self.__dict__)
         chd.pop("psacc")
         chd.pop("_last_wakeup")
-        for name in ("_last_stop_at", "_level_points", "_speed_factor", "_speed_factor_source", "_state"):
+        for name in ("_last_stop_at", "_level_points", "_speed_factor", "_speed_factor_source", "_state",
+                     "_would_stop_noted"):
             chd.pop(name, None)
         chd["auto_stop"] = self.get_state()
         return chd
@@ -623,13 +679,16 @@ class ChargeControls(dict):
                 logger.info("save config change")
 
     @staticmethod
-    def load_config(psacc: PSAClient, name="charge_config.json"):
+    def load_config(psacc: PSAClient, name="charge_config.json", watch_only=False):
+        """watch_only: without remote control, the charges are followed and estimated, no command is sent."""
         with open(name, "r", encoding="utf-8") as file:
             config_str = file.read()
             chd = json.loads(config_str)
             charge_control_list = ChargeControls(name)
             for vin, params in chd.items():
-                charge_control_list[vin] = ChargeControl(psacc, vin, **params)
+                charge_control = ChargeControl(psacc, vin, **params)
+                charge_control.watch_only = watch_only
+                charge_control_list[vin] = charge_control
             return charge_control_list
 
     def get(self, vin) -> ChargeControl:

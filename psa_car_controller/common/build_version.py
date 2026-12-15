@@ -45,3 +45,10 @@ def version_info():
         return (version, _commit_url(version)) if version else ("dev build", None)
     version = "v" + __version__
     return version, RELEASES_URL + version
+
+
+def build_id():
+    """The running version as a cache name or an HTML attribute may hold it: next-v4.0.3-17-g8c88780-dirty. The
+    service worker and the page both carry it: a page whose build differs from the worker's is an old one."""
+    version, _ = version_info()
+    return re.sub(r"[^\w.-]", "-", version or "dev")[:80]

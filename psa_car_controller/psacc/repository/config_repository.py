@@ -29,6 +29,8 @@ minimum trip length =
 length unit = km
 # language of charts, dates and numbers on the web pages, e.g. de-AT; auto takes the one of the browser
 language = auto
+# true hides the "Remote off" badge and its line on the Car page when PSACC only watches the car
+hide remote off = false
 [Electricity config]
 # price by kw/h
 day price =
@@ -122,6 +124,7 @@ class GeneralConfig(SectionConfig):
     currency: str = "€"
     length_unit: str = "km"
     language: str = language.AUTO
+    hide_remote_off: bool = False
     minimum_trip_length: float = 10
     export_format: str = "csv"
 
