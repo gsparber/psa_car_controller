@@ -202,6 +202,9 @@ def activity_events(entries, now):
                 continue
         if event.category == API and event.message.startswith("Status: ") and not is_problem(event):
             continue
+        if event.category == CHARGE_CONTROL and event.message.startswith("Charging, stops at ") \
+                and not is_problem(event):
+            continue
         yield event
 
 

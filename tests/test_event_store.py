@@ -151,6 +151,15 @@ class TestActivityData(unittest.TestCase):
                                             now=check if not extra else check + timedelta(hours=1))
                 self.assertEqual(expected, [item.title for item in items])
 
+    def test_charge_monitoring_progress_is_only_in_the_technical_log(self):
+        progress = event("Charging, stops at 80 %: battery 61.0 %", events.CHARGE_CONTROL)
+        stopped = event("Charge stopped, battery 80 %", events.CHARGE_CONTROL)
+        failed = event("Stop not sent", events.CHARGE_CONTROL, "WARNING")
+        changed = event("Web page: automatic stop 80 %", events.USER)
+        entries = [progress, stopped, failed, changed]
+        self.assertEqual([stopped, failed, changed], list(events.activity_events(entries, NOW)))
+        self.assertIn(progress.message, events.as_text(entries))
+
     def test_short_trips_in_display_units(self):
         for unit, factor in [("km", 1), ("mi", 1.609344)]:
             trips = [{"start_at": NOW, "distance": km / factor} for km in (0.1, 0.499, 0.5)]
