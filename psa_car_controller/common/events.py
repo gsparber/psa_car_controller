@@ -10,7 +10,7 @@ import logging
 import threading
 from collections import deque
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, List, Optional
 
 from psa_car_controller.common.sensitive_filter import mask_value, sensitive_filter
@@ -188,11 +188,28 @@ def is_problem(event: Event) -> bool:
     return event.level in PROBLEM_LEVELS
 
 
+def activity_events(entries, now):
+    """Activity-worthy events, newest first. Pair each outage with its next reconnect."""
+    next_connected = now
+    for event in sorted(entries, key=lambda entry: entry.at, reverse=True):
+        if event.category == MQTT:
+            if event.message == "Connected":
+                next_connected = event.at
+                continue
+            if event.message.partition(":")[0] == "Disconnected" and next_connected - event.at < timedelta(minutes=10):
+                continue
+            if event.message.startswith("Event: ") and not is_problem(event):
+                continue
+        if event.category == API and event.message.startswith("Status: ") and not is_problem(event):
+            continue
+        yield event
+
+
 def problem_count(hours: float = PROBLEM_HOURS, now: Optional[datetime] = None) -> int:
     """Warnings and errors of the last hours, the badge of Activity; repeats of the same one count once."""
     now = now or datetime.now(timezone.utc)
-    return sum(1 for event in EVENTS.entries() if is_problem(event)
-               and (now - event.at).total_seconds() <= hours * 3600)
+    entries = EVENTS.history(now - timedelta(hours=hours))
+    return sum(1 for event in activity_events(entries, now) if is_problem(event))
 
 
 def as_text(events: List[Event]) -> str:

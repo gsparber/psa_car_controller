@@ -115,22 +115,15 @@ def _updated(updated_at, age_seconds):
                      title="When the car last sent its data to Stellantis")
 
 
-def _checked(vin):
+def checked_line(vin, sidebar=False):
     """When PSA last answered with a status ("checked 5 min ago"), None while it never did."""
     last_success = read(lambda: app().myp.status_requests(vin).last_success)
     if not isinstance(last_success, datetime):
         return None
+    if sidebar:
+        return html.Div(["Last check ", _clock(last_success)])
     age = status_text.format_age((datetime.now(timezone.utc) - last_success).total_seconds())
     return html.Span(f"checked {age}", title="When PSACC last got the status from Stellantis") if age else None
-
-
-def _subtitle(car: Car, age, unit, with_state=True):
-    """Like "Parked · car reported 10:12 (35 h ago) · checked 5 min ago", without the parts that are unknown."""
-    state = status_text.car_state_text(read(lambda: car.status.ignition.type),
-                                       read(car.status.is_moving),
-                                       read(lambda: car.status.kinetic.speed), unit) if with_state else None
-    parts = [part for part in (state, _updated(status_updated_at(car.status), age), _checked(car.vin)) if part]
-    return [piece for part in parts for piece in (" · ", part)][1:] or None
 
 
 def _state_line(car: Car, unit):
@@ -250,10 +243,11 @@ def _hero(car: Car, _remote=None):
     ], className="home-hero")
 
 
-def report_line(car: Car, unit):
+def report_line(car: Car):
     """When the car reported and PSACC last asked: quiet, at the end of the panel; the warnings stay under the bar."""
-    return html.Small(_subtitle(car, status_age_seconds(car.status), unit, with_state=False),
-                      className="text-body-secondary hero-subtitle report-line")
+    return html.Div([html.Div(_updated(status_updated_at(car.status), status_age_seconds(car.status))),
+                     checked_line(car.vin)],
+                    className="small text-body-secondary hero-subtitle report-line")
 
 
 def _report_lines(car: Car):
@@ -378,7 +372,7 @@ def render_status(car: Car, pending=None):
     unit = units.current()
     return [*_stage(car, remote, unit),
             html.Div([html.Div(className="panel-grabber", **{"aria-hidden": "true"}), _hero(car),
-                      _tiles(car, remote, pending), *_facts(car), sheet_rows(car), report_line(car, unit)],
+                      _tiles(car, remote, pending), *_facts(car), sheet_rows(car), report_line(car)],
                      className="car-panel")]
 
 

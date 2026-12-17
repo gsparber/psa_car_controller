@@ -99,7 +99,7 @@ class TestHomeShowsAge(unittest.TestCase):
         with patch.object(self.home, "_picture", return_value=None), \
                 patch.object(self.home, "charge_times", return_value=None), \
                 patch.object(self.home.units, "current", return_value=self.home.units.KM):
-            return html.Div([self.home._hero(car, True), self.home.report_line(car, self.home.units.KM)])
+            return html.Div([self.home._hero(car, True), self.home.report_line(car)])
 
     def has_warning(self, component):
         if getattr(component, "className", None) == "status-outdated small":

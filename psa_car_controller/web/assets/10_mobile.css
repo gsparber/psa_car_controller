@@ -1600,6 +1600,7 @@ html[data-sheet] body {
 
 /* when the car reported: quiet, at the end of the panel */
 .report-line {
+  white-space: normal;
   margin-top: 0.875rem;
   text-align: center;
 }

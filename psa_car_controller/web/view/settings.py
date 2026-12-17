@@ -1,5 +1,6 @@
 """Settings page: shows the connection state; the login and OTP forms only appear when something needs fixing."""
 import logging
+from datetime import datetime, timezone
 from os import path
 
 import dash_bootstrap_components as dbc
@@ -16,7 +17,7 @@ from psa_car_controller.psacc.application.ha_mqtt import sends_unencrypted
 from psa_car_controller.web import units
 from psa_car_controller.psa.RemoteClient import TOKEN_ACCOUNT_FAILED, TOKEN_RATE_LIMITED, TOKEN_REMOTE_FAILED
 from psa_car_controller.web.app import dash_app
-from psa_car_controller.web.view import activity, activity_data, ui
+from psa_car_controller.web.view import activity, ui
 from psa_car_controller.web.view.car_access import REMOTE_OFF_HINT, app, read
 from psa_car_controller.web.view.config_views import login_form, otp_form
 
@@ -386,10 +387,9 @@ ACTIVITY_PATH = "/activity"
 
 def _last_event_text(entries):
     """The newest event that is more than a status answered as asked."""
-    entries = [entry for entry in entries or [] if not activity_data.is_routine(entry)]
-    if not entries:
+    event = next(events.activity_events(entries or [], datetime.now(timezone.utc)), None)
+    if event is None:
         return "Nothing yet since the start"
-    event = entries[0]
     message = event.message if len(event.message) <= 60 else event.message[:59].rstrip() + "…"
     return [message, " · ", ui.local_time(event.at, f"{event.at.astimezone():%H:%M}", "time")]
 
@@ -397,7 +397,7 @@ def _last_event_text(entries):
 def _activity():
     """What happened with the cars: one row, the number of problems as a badge, the last event below."""
     entries = events.EVENTS.entries()
-    problems = events.problem_count()  # from the events in memory: the last 500 hold more than a day
+    problems = events.problem_count()
     label = f"{problems} problem" + ("s" if problems != 1 else "")
     # the row says what it is: no heading over it
     return html.Div(ui.list_group([

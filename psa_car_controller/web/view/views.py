@@ -30,6 +30,7 @@ from psa_car_controller.web.view.config_views import config_layout
 # pylint: disable=invalid-name
 from psa_car_controller.web.tools.figurefilter import FigureFilter, set_clientside_callback
 from psa_car_controller.web.view.control import get_control_tabs
+from psa_car_controller.web.view.home import checked_line
 from psa_car_controller.web.view.car_page import get_car_layout
 from psa_car_controller.web.view.insights import get_insights_layout, set_trips_provider
 from psa_car_controller.web.view.settings import HA_PATH, get_home_assistant_layout, get_settings_layout
@@ -134,7 +135,7 @@ def _side_car():
     stamp = [" · ", refresh] if refresh is not None else []
     when = html.Span(["Updated ", ui.local_time(updated, f"{updated.astimezone():%H:%M}", "time"), *stamp]) \
         if isinstance(updated, datetime) else html.Span(refresh) if refresh is not None else None
-    return card, when
+    return card, html.Div([when, checked_line(car.vin, sidebar=True)])
 
 
 def side_nav(pathname, version, github_url):
@@ -155,7 +156,7 @@ def side_nav(pathname, version, github_url):
     return html.Nav([
         car,
         html.Div([link(*item) for item in SIDE_ITEMS], className="side-links"),
-        html.Div([when, html.Br() if when else None,
+        html.Div([when,
                   html.A(version, href=github_url, title=version, target="_blank", rel="noopener")
                   if github_url else html.Span(version, title=version)], className=version_class),
     ], className="side-nav d-none d-lg-flex", **{"aria-label": "Main"})

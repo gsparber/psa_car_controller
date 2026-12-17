@@ -142,6 +142,20 @@ class TestActivityData(unittest.TestCase):
                          activity_data.event_kind(event("Automatic stop sent", events.CHARGE_CONTROL)))
         self.assertEqual(activity_data.OTHER, activity_data.event_kind(event("Connected", events.MQTT)))
 
+    def test_mqtt_grace_period(self):
+        lost = event("Disconnected: Unspecified error", events.MQTT, "WARNING", NOW)
+        for minutes, expected in [(9, []), (10, ["Disconnected"])]:
+            check = NOW + timedelta(minutes=minutes)
+            for extra in ([], [event("Connected", events.MQTT, at=check)]):
+                items = activity_data.build([lost, event("Event: charging", events.MQTT), *extra],
+                                            now=check if not extra else check + timedelta(hours=1))
+                self.assertEqual(expected, [item.title for item in items])
+
+    def test_short_trips_in_display_units(self):
+        for unit, factor in [("km", 1), ("mi", 1.609344)]:
+            trips = [{"start_at": NOW, "distance": km / factor} for km in (0.1, 0.499, 0.5)]
+            self.assertEqual(1, len(activity_data.build([], trips, distance_unit=unit, now=NOW)))
+
     def test_problems_are_their_own_kind(self):
         item = activity_data.event_item(event("Stop charging: not sent", events.COMMAND, "ERROR"))
         self.assertTrue(item.problem)

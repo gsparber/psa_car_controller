@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable, List, Optional
 
 from psa_car_controller.common import events
+from psa_car_controller.web import units
 
 CHARGING, TRIPS, CLIMATE, CHANGES, PROBLEMS, OTHER = "charging", "trips", "climate", "changes", "problems", "other"
 FILTERS = {"all": "All", CHARGING: "Charging", TRIPS: "Trips", CLIMATE: "Climate", CHANGES: "Changes",
@@ -29,12 +30,6 @@ class Item:
     problem: bool = False
     count: int = 1
     first_at: Optional[datetime] = None
-
-
-def is_routine(event) -> bool:
-    """A status the car answered as asked: nothing happened, it stays in the technical log. Its problems
-    (a request that failed, no login) are no routine."""
-    return event.category == events.API and not events.is_problem(event) and event.message.startswith("Status: ")
 
 
 def event_kind(event) -> str:
@@ -89,6 +84,9 @@ def charge_item(charge, currency="€") -> Optional[Item]:
 
 
 def trip_item(trip, distance_unit="km", consumption_unit="kWh/100km") -> Optional[Item]:
+    distance = trip.get("distance")
+    if isinstance(distance, (int, float)) and distance < units.distance(0.5, distance_unit):
+        return None
     start = trip.get("start_at")
     if start is None:
         return None
@@ -111,7 +109,7 @@ def build(event_list: Iterable, trips: Iterable[dict] = (), charges: Iterable[di
     """The items of the last days, newest first, only the kind asked for ("all" for every one)."""
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=days)
-    items = [event_item(event) for event in event_list if not is_routine(event)]
+    items = [event_item(event) for event in events.activity_events(event_list, now)]
     items += [item for item in (trip_item({**trip, "start_at": _aware(trip.get("start_at")),
                                            "end_at": _aware(trip.get("end_at"))}, distance_unit, consumption_unit)
                                 for trip in trips) if item]

@@ -63,7 +63,7 @@ class TestProblemCount(unittest.TestCase):
 
     def test_only_warnings_and_errors_of_the_last_day(self):
         events.record(events.API, "fine")
-        events.record(events.MQTT, "Disconnected", level=logging.WARNING)
+        events.record(events.MQTT, "Subscription failed", level=logging.WARNING)
         events.record(events.COMMAND, "Stop: not sent", level=logging.ERROR)
         self.assertEqual(2, events.problem_count())
         self.assertEqual(0, events.problem_count(now=datetime.now(timezone.utc) + timedelta(hours=25)))
