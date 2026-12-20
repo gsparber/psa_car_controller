@@ -130,6 +130,12 @@ class TestUnit(unittest.TestCase):
         # the 10th letter is the model year: a 2023 e-3008 (P) is unknown, not the 2024 one
         self.assertEqual("unknown", CarModelRepository().find_model_by_vin("VR3KCZKZ9P1234567").name)
 
+    def test_car_model_grandland_electric_2025(self):
+        # upstream #1325: the 2025 (S) Grandland Electric, the list only had the 2026 (T) one
+        model = CarModelRepository().find_model_by_vin("VXKKCZKZ0S1234567")
+        self.assertEqual(("Grandland Electric", "VXKKCZKZ0S"), (model.name, model.reg))
+        self.assertEqual((73, 0, "opel:grandland:25:74"), (model.battery_power, model.fuel_capacity, model.abrp_name))
+
     def test_grandland_phev(self):
         # #1188, the same 195 hp plug-in hybrid (engine BDGK) as the 3008 of VR3KBDGK9S
         car = Car("VXKKBDGK9S1234567", "vehicle_id", "Opel")
@@ -398,8 +404,9 @@ class TestUnit(unittest.TestCase):
             return model.reg[5:8]
 
         models = CarModelRepository().models
-        # 154 with the e-Expert of #1310, 155 with the Grandland PHEV of #1188, 156 with the C5 Aircross II of #1320
-        self.assertEqual(len(models), 156)
+        # 154 with the e-Expert of #1310, 155 with the Grandland PHEV of #1188, 156 with the C5 Aircross II of #1320,
+        # 157 with the Grandland Electric of #1325
+        self.assertEqual(len(models), 157)
         corrected = []
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "cars.json")
