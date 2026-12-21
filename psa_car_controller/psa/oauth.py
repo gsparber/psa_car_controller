@@ -37,6 +37,8 @@ MIN_SCHEDULED_REFRESH_DELAY = 30
 REFRESH_RETRY_DELAYS = (60, 120, 300, 600, 900)
 REFRESH_RETRY_JITTER = 0.1
 # what a pasted authorization code tends to come wrapped in
+# RFC 6750, the gateway answers  WWW-Authenticate: Bearer error='invalid_token'  (single quotes)
+INVALID_TOKEN_CHALLENGE = re.compile(r"""\berror\s*=\s*["']?invalid_token\b""", re.IGNORECASE)
 PASTE_WRAPPING = string.whitespace + "\"'`"
 # text around a URL would end up in its last query value, it goes through CODE_IN_TEXT instead
 UNQUOTED_URL_BREAK = re.compile(r"""[\s"'`]""")
@@ -128,6 +130,22 @@ def extract_code(raw: Optional[str]) -> str:
     return decoded
 
 
+def invalid_token_challenge(headers) -> bool:
+    """True when the WWW-Authenticate header of an answer says the access token is invalid or expired."""
+    if not headers:
+        return False
+    try:
+        challenge = headers.get("WWW-Authenticate")
+    except AttributeError:
+        return False
+    return isinstance(challenge, str) and INVALID_TOKEN_CHALLENGE.search(challenge) is not None
+
+
+def rejects_access_token(error: ApiException) -> bool:
+    """A REST answer worth a refresh: a 401, by its number (the reason phrase may be missing), or the header."""
+    return error.status == HTTPStatus.UNAUTHORIZED.value or invalid_token_challenge(error.headers)
+
+
 class OpenIdCredentialManager(CredentialManager):
     @staticmethod
     def create(service_information: ServiceInformation, scheme: str, country_code: str,
@@ -178,15 +196,21 @@ class OpenIdCredentialManager(CredentialManager):
 
     @staticmethod
     def _is_token_expired(response: Response) -> bool:
-        if response.status_code == HTTPStatus.UNAUTHORIZED.value:
-            logger.info("token expired, renew")
-            try:
-                json_data = response.json()
-                return json_data.get('moreInformation') == 'Token is invalid'
-            except ValueError:
-                return False
-        else:
+        if response.status_code != HTTPStatus.UNAUTHORIZED.value:
             return False
+        # the gateway answers "Cannot pass the security checks that are required by the target API or
+        # operation" now, only its header still says the token expired; the old body is kept as a fallback
+        if invalid_token_challenge(response.headers):
+            logger.info("token expired, renew")
+            return True
+        try:
+            json_data = response.json()
+        except ValueError:
+            return False
+        if isinstance(json_data, dict) and json_data.get('moreInformation') == 'Token is invalid':
+            logger.info("token expired, renew")
+            return True
+        return False
 
     @property
     def access_token(self):
@@ -414,7 +438,7 @@ class OauthAPIClient(ApiClient):
                                                                collection_formats,
                                                                _preload_content, _request_timeout))
             except ApiException as e:
-                if attempt == 1 or e.reason != 'Unauthorized' or not self.__refresh(sent_access_token):
+                if attempt == 1 or not rejects_access_token(e) or not self.__refresh(sent_access_token):
                     raise e
                 # refreshed: send the same request again, once, with the new token
         return None
