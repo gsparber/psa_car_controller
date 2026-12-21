@@ -11,7 +11,7 @@ from psa_car_controller.psa.oauth2_client import OAuthError
 
 from psa_car_controller.common.sensitive_filter import MASK, sensitive_filter
 from psa_car_controller.common.utils import RateLimitException
-from psa_car_controller.psa.constants import BRAND, MQTT_BRANDCODE
+from psa_car_controller.psa.constants import BRAND
 from psa_car_controller.psa.setup.apk_parser import ApkParser
 from psa_car_controller.psa.setup.countries import normalize_country_code
 from psa_car_controller.psa.setup.github import urlretrieve_from_github
@@ -28,6 +28,16 @@ TIMEOUT_IN_S = 30
 CAR_ASSOCIATIONS_URL = "https://api.groupe-psa.com/applications/cvs/v4/mauv/car-associations"
 MAX_DESCRIPTION_LENGTH = 300
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# "OV-ACNT1234": the car associations send the MQTT prefix of the brand (OV for Opel and Vauxhall)
+_CUSTOMER_PREFIX_RE = re.compile(r"[A-Z]{2}-(?=.)")
+
+
+def normalize_customer_id(customer: str, brand_code: str) -> str:
+    """Customer id with the brand code of the app, whatever prefix the server sent (OV-ACNT1 -> OP-ACNT1)."""
+    prefix = _CUSTOMER_PREFIX_RE.match(customer)
+    if prefix:
+        customer = customer[prefix.end():]
+    return brand_code + "-" + customer
 
 
 def describe_response(data) -> str:
@@ -58,6 +68,15 @@ class MissingCustomerIdError(ValueError):
             "Stellantis did not send the user id of your account and the customer id could not be read from "
             f"the Stellantis API either{details}. If this account was configured before, restore the previous "
             f"{DEFAULT_CONFIG_FILENAME} (it contains the customer_id) and log in again. "
+            "See https://github.com/flobz/psa_car_controller/issues/1279")
+
+
+class AmbiguousCustomerIdError(ValueError):
+    def __init__(self, count):
+        super().__init__(
+            f"The car associations of your account belong to {count} different Stellantis customers, so the "
+            "customer id of this login can't be chosen safely. If this account was configured before, restore "
+            f"the previous {DEFAULT_CONFIG_FILENAME} (it contains the customer_id) and log in again. "
             "See https://github.com/flobz/psa_car_controller/issues/1279")
 
 
@@ -112,7 +131,7 @@ class InitialSetup:
                 return
             logger.warning("The customer id will be requested from the Stellantis API after the login")
         else:
-            self.customer_id = BRAND[self.package_name]["brand_code"] + "-" + user_id
+            self.customer_id = normalize_customer_id(user_id, BRAND[self.package_name]["brand_code"])
 
         self.psacc = PSAClient(None, self.client_id, self.client_secret,
                                None, self.customer_id, BRAND[self.package_name]["realm"],
@@ -257,18 +276,20 @@ class InitialSetup:
         except (requests.RequestException, ValueError, OAuthError, RateLimitException) as ex:
             logger.error("Can't get the car associations of the account: %s", ex)
             raise MissingCustomerIdError(None) from ex
-        customer = None
+        customers = set()
         if isinstance(data, list):
-            customer = next((association["customer"] for association in data
-                             if isinstance(association, dict) and isinstance(association.get("customer"), str)
-                             and association["customer"]), None)
-        if customer is None:
+            customers = {normalize_customer_id(association["customer"], brand_code) for association in data
+                         if isinstance(association, dict) and isinstance(association.get("customer"), str)
+                         and association["customer"]}
+        if not customers:
             logger.error("No customer id in the car associations of the account: %s", describe_response(data))
             raise MissingCustomerIdError(data)
-        if customer[:2] not in MQTT_BRANDCODE or customer[2:3] != "-":
-            customer = brand_code + "-" + customer
+        if len(customers) > 1:
+            # taking one of them could store the account of somebody else in config.json
+            logger.error("The car associations of the account have %d different customer ids", len(customers))
+            raise AmbiguousCustomerIdError(len(customers))
         logger.info("Customer id read from the car associations of the account")
-        return customer
+        return customers.pop()
 
     def connect(self, code, config_prefix=""):
         self.psacc.connect(code)

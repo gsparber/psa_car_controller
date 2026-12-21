@@ -14,9 +14,11 @@ from psa_car_controller.psa.oauth2_client import OAuthError
 
 from psa_car_controller.common.utils import RateLimitException
 from psa_car_controller.psa.constants import BRAND
-from psa_car_controller.psa.setup.app_decoder import InitialSetup, MissingCustomerIdError, describe_response
+from psa_car_controller.psa.setup.app_decoder import AmbiguousCustomerIdError, InitialSetup, MissingCustomerIdError, \
+    describe_response, normalize_customer_id
 
 PEUGEOT = "com.psa.mym.mypeugeot"
+OPEL = "com.psa.mym.myopel"
 MODULE = "psa_car_controller.psa.setup.app_decoder"
 EMAIL = "user@example.com"
 VIN = "VR3UHZKX00000001"
@@ -41,7 +43,7 @@ class TestMissingUserId(unittest.TestCase):
         self.prefix = tmp_dir.name + os.sep
 
     @staticmethod
-    def setup(user_info, existing_config=None):
+    def setup(user_info, existing_config=None, package_name=PEUGEOT):
         apk_parser = MagicMock(culture="de_DE", client_id="client-id", site_code="AP_DE_ESP", version="1.0")
         brand_token = response({"accessToken": "brand-token"})
         with patch(MODULE + ".get_content_from_apk", return_value=apk_parser), \
@@ -50,7 +52,7 @@ class TestMissingUserId(unittest.TestCase):
                 patch(MODULE + ".PSAClient") as psa_client:
             psa_client.load_config.return_value = existing_config
             psa_client.return_value.customer_id = None
-            return InitialSetup(PEUGEOT, EMAIL, "password", "DE"), psa_client
+            return InitialSetup(package_name, EMAIL, "password", "DE"), psa_client
 
     def connect(self, setup, car_associations):
         psacc = setup.psacc
@@ -96,6 +98,40 @@ class TestMissingUserId(unittest.TestCase):
         psacc = self.connect(setup, [{"vehicle": VIN}, {"customer": "ACNT1234"}])
         self.assertEqual("AP-ACNT1234", psacc.customer_id)
 
+    def test_replaces_the_prefix_of_the_car_associations_by_the_brand_code(self):
+        # upstream #1315: Opel accounts get "OV-ACNT…" (the MQTT prefix), it was stored as "OP-OV-ACNT…"
+        for package_name, customer, expected in ((OPEL, "OV-ACNT1234", "OP-ACNT1234"),
+                                                 ("com.psa.mym.myvauxhall", "OV-ACNT1234", "VX-ACNT1234"),
+                                                 ("com.psa.mym.myds", "AC-ACNT1234", "DS-ACNT1234"),
+                                                 (PEUGEOT, "AP-ACNT1234", "AP-ACNT1234"),
+                                                 (OPEL, "ACNT1234", "OP-ACNT1234")):
+            with self.subTest(package_name=package_name, customer=customer):
+                setup, _ = self.setup(USER_INFO_WITHOUT_ID, package_name=package_name)
+                psacc = self.connect(setup, [{"customer": customer, "vehicle": VIN}])
+                self.assertEqual(expected, psacc.customer_id)
+                self.assertEqual(expected, psacc.account_info.customer_id)
+
+    def test_the_same_customer_of_several_cars_is_taken(self):
+        setup, _ = self.setup(USER_INFO_WITHOUT_ID, package_name=OPEL)
+        psacc = self.connect(setup, [{"customer": "OV-ACNT1234", "vehicle": VIN},
+                                     {"customer": "OP-ACNT1234", "vehicle": "VXKUHZKX00000002"}])
+        self.assertEqual("OP-ACNT1234", psacc.customer_id)
+
+    def test_refuses_car_associations_of_different_customers(self):
+        setup, _ = self.setup(USER_INFO_WITHOUT_ID, package_name=OPEL)
+        with self.assertRaises(AmbiguousCustomerIdError) as error:
+            self.connect(setup, [{"customer": "OV-ACNT1234", "vehicle": VIN},
+                                 {"customer": "OV-ACNT9999", "vehicle": "VXKUHZKX00000002"}])
+        setup.psacc.save_config.assert_not_called()
+        self.assertIsNone(setup.customer_id)
+        self.assertIn("config.json", str(error.exception))
+        self.assertNotIn("ACNT", str(error.exception))
+
+    def test_user_id_with_a_prefix_isnt_prefixed_twice(self):
+        setup, psa_client = self.setup(dict(USER_INFO_WITHOUT_ID, id="OV-ACNT1234"), package_name=OPEL)
+        self.assertEqual("OP-ACNT1234", setup.customer_id)
+        self.assertEqual("OP-ACNT1234", psa_client.call_args.args[4])
+
     def test_explains_the_failure_without_customer_id(self):
         for answer in ({"error": "unknown", "email": EMAIL}, [], [{"customer": None}],
                        requests.ConnectionError("down"),
@@ -114,6 +150,16 @@ class TestMissingUserId(unittest.TestCase):
         with self.assertRaises(ConnectionError) as error:
             self.setup(["not", "a", "dict"])
         self.assertIn("account information", str(error.exception))
+
+
+class TestNormalizeCustomerId(unittest.TestCase):
+    def test_normalizes_against_the_brand_code(self):
+        self.assertEqual("OP-ACNT1", normalize_customer_id("OV-ACNT1", "OP"))
+        self.assertEqual("OP-ACNT1", normalize_customer_id("OP-ACNT1", "OP"))
+        self.assertEqual("AP-ACNT1", normalize_customer_id("ACNT1", "AP"))
+        # only a two letter prefix is one
+        self.assertEqual("AP-ACNT-1", normalize_customer_id("ACNT-1", "AP"))
+        self.assertEqual("AP-OV-", normalize_customer_id("OV-", "AP"))
 
 
 class TestDescribeResponse(unittest.TestCase):
