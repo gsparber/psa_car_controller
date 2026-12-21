@@ -1,8 +1,11 @@
+import struct
 import unittest
 from datetime import datetime, timedelta
 from http import HTTPStatus
 from unittest.mock import MagicMock
 from unittest import mock
+
+import paho.mqtt.client as mqtt
 
 from psa_car_controller.psa.oauth2_client import OAuthError
 
@@ -10,6 +13,7 @@ from psa_car_controller.common.utils import RateLimitException
 from psa_car_controller.psa.RemoteClient import KEEPALIVE_PERIOD, KEEPALIVE_RETRY_PERIOD, MAX_REFRESH_DELAY, \
     MQTT_TOKEN_TTL, TOKEN_ACCOUNT_FAILED, TOKEN_RATE_LIMITED, TOKEN_REMOTE_FAILED, RemoteClient
 from psa_car_controller.psa.RemoteCredentials import RemoteCredentials
+from psa_car_controller.psa.mqtt_client import MqttClient
 from psa_car_controller.psa.otp.otp import ConfigException
 
 from tests.utils import get_rc
@@ -289,6 +293,65 @@ class TestRefreshRemoteToken(unittest.TestCase):
         # THEN PSA isn't asked again with the rejected token
         self.assertFalse(refreshed)
         remote_client.manager.refresh_token_now.assert_not_called()
+
+
+def receive_connack(remote_client: RemoteClient, return_code: int):
+    """A CONNACK of the broker, through paho's own parsing, to the callback of the remote client."""
+    client = MqttClient(client_id="psacc-test", clean_session=True, protocol=mqtt.MQTTv311)
+    client.on_connect = remote_client._RemoteClient__on_mqtt_connect
+    client._in_packet["command"] = mqtt.CONNACK
+    client._in_packet["packet"] = struct.pack("!BB", 0, return_code)
+    client._in_packet["remaining_length"] = 2
+    client._handle_connack()
+
+
+class TestIdentifierRejected(unittest.TestCase):
+    """CONNACK rc 2: the remote token is of an OTP device replaced by a new OTP configuration (upstream #1317)."""
+
+    def test_drops_the_remote_refresh_token(self):
+        remote_client = get_remote_client()
+        saved = MagicMock()
+        remote_client.remoteCredentials.update_callbacks.append(saved)
+        receive_connack(remote_client, mqtt.CONNACK_REFUSED_IDENTIFIER_REJECTED)
+        self.assertIsNone(remote_client.remoteCredentials.refresh_token)
+        # config.json is written without it: a restart doesn't bring the dead token back
+        saved.assert_called_once_with()
+        self.assertEqual(1, remote_client.mqtt_auth_failures)
+
+    def test_the_next_refresh_needs_an_otp_code(self):
+        remote_client = get_remote_client()
+        receive_connack(remote_client, mqtt.CONNACK_REFUSED_IDENTIFIER_REJECTED)
+        with mock.patch.object(remote_client, "get_otp_code", return_value="otp-code") as get_otp_code, \
+                mock.patch.object(remote_client, "_get_remote_access_token") as get_remote_access_token:
+            self.assertTrue(remote_client._refresh_remote_token())
+        get_otp_code.assert_called_once_with()
+        get_remote_access_token.assert_called_once_with("otp-code")
+        # the dead token isn't sent to the refresh endpoint any more
+        remote_client.manager.post.assert_not_called()
+
+    def test_other_refusals_keep_it(self):
+        for return_code in (mqtt.CONNACK_REFUSED_SERVER_UNAVAILABLE, mqtt.CONNACK_REFUSED_BAD_USERNAME_PASSWORD,
+                            mqtt.CONNACK_REFUSED_NOT_AUTHORIZED):
+            with self.subTest(return_code=return_code):
+                remote_client = get_remote_client()
+                receive_connack(remote_client, return_code)
+                self.assertEqual("remote_refresh_token", remote_client.remoteCredentials.refresh_token)
+                self.assertEqual(1, remote_client.mqtt_auth_failures)
+
+    def test_an_accepted_connection_keeps_it(self):
+        remote_client = get_remote_client()
+        remote_client.vehicles_list = []
+        remote_client.account_info = MagicMock()
+        remote_client.account_info.get_mqtt_customer_id.return_value = "OV-ACNT1234"
+        receive_connack(remote_client, mqtt.CONNACK_ACCEPTED)
+        self.assertEqual("remote_refresh_token", remote_client.remoteCredentials.refresh_token)
+
+    def test_already_dropped(self):
+        remote_client = get_remote_client(remote_refresh_token=None)
+        saved = MagicMock()
+        remote_client.remoteCredentials.update_callbacks.append(saved)
+        receive_connack(remote_client, mqtt.CONNACK_REFUSED_IDENTIFIER_REJECTED)
+        saved.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -50,6 +50,8 @@ MQTT_REBUILD_AFTER_REFUSALS = 3
 # at most one new client in this many seconds: each one restarts paho's reconnect backoff
 MQTT_REBUILD_MIN_INTERVAL = 600
 KEEPALIVE_TIMEOUT = ReasonCode(PacketTypes.DISCONNECT, "Keep alive timeout")
+# CONNACK rc 2 of MQTT 3.1.1 (identifier rejected), as paho 2 reports it
+IDENTIFIER_REJECTED = ReasonCode(PacketTypes.CONNACK, "Client identifier not valid")
 # The remote refresh token's server-side lifetime is about 24h: a grant attempted 24h
 # (plus a few seconds) after the previous one fails with 'invalid_grant', and each grant
 # rotates the token. The __keep_mqtt timer is the ONLY periodic refresh on an idle car,
@@ -189,6 +191,8 @@ class RemoteClient:
             logger.warning("MQTT credentials refused %d times in a row", self.mqtt_auth_failures)
             events.record(events.MQTT, "Connection refused: %s (%d times in a row)", reason_code,
                           self.mqtt_auth_failures, level=logging.WARNING)
+            if reason_code == IDENTIFIER_REJECTED:
+                self._drop_remote_refresh_token()
             return
         events.record(events.MQTT, "Connected")
         self.mqtt_auth_failures = 0
@@ -202,6 +206,19 @@ class RemoteClient:
         for topic in topics:
             client.subscribe(topic)
             logger.info("subscribe to %s", topic)
+
+    def _drop_remote_refresh_token(self):
+        """The remote token belongs to an OTP device that a new OTP configuration replaced: the broker rejects
+        it, and a refresh keeps it bound to the old device. Without it the next refresh asks for a new one
+        with an OTP code. Not under self._lock: a refresh holds it for its HTTP requests, and this runs in the
+        network thread of the client."""
+        if self.remoteCredentials.refresh_token is None:
+            return
+        logger.warning("MQTT identity rejected, the next remote token refresh asks for a new OTP code")
+        events.record(events.MQTT, "Identity rejected: the remote token is dropped, a new one needs an OTP code",
+                      level=logging.WARNING)
+        # saved by the update callback: a restart doesn't bring the dead token back either
+        self.remoteCredentials.refresh_token = None
 
     def _on_mqtt_disconnect(self, client, userdata, flags, reason_code, *_):  # pylint: disable=unused-argument
         # the client reconnects on its own, so report the reason on a single line
