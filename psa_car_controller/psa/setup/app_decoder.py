@@ -182,7 +182,8 @@ class InitialSetup:
         if not path.isfile(DEFAULT_CONFIG_FILENAME):
             return None
         try:
-            psacc = PSAClient.load_config(DEFAULT_CONFIG_FILENAME)
+            # connect() decides which file it writes, a refresh must not save this one before
+            psacc = PSAClient.load_config(DEFAULT_CONFIG_FILENAME, save_refreshes=False)
         except Exception:  # pylint: disable=broad-except
             logger.exception("Can't reuse %s", DEFAULT_CONFIG_FILENAME)
             return None
@@ -297,7 +298,10 @@ class InitialSetup:
             self.customer_id = self.__fetch_customer_id()
             self.psacc.customer_id = self.customer_id
             self.psacc.account_info.customer_id = self.customer_id
-        self.psacc.save_config(name=config_prefix + "config.json")
+        config_name = config_prefix + "config.json"
+        self.psacc.save_config(name=config_name)
+        # from now on with its customer id and in the right file: the refreshes of get_vehicles() are kept
+        self.psacc.save_refreshed_tokens_to(config_name)
         res = self.psacc.get_vehicles()
 
         if len(res) == 0:

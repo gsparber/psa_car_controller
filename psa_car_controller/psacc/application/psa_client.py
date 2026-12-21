@@ -566,8 +566,27 @@ class PSAClient:
             # no config yet, or not one we can read
             return None
 
+    def save_refreshed_tokens_to(self, name: str):
+        """Write config.json as soon as the OAuth token is refreshed, to the file name from now on.
+
+        A refresh replaces the refresh token: left to the periodic save, a restart in between reloads the
+        previous one, which PSA then rejects (invalid_grant). Only called once name is the file of this
+        client: before, a refresh would write another file, or a config without its customer id.
+        A rejected refresh doesn't call it, the stored token stays as it is.
+        """
+        self.config_file = name
+        if self._save_refreshed_config not in self.manager.refresh_callbacks:
+            self.manager.refresh_callbacks.append(self._save_refreshed_config)
+
+    def _save_refreshed_config(self):
+        try:
+            self.save_config()
+        except (OSError, TypeError, ValueError):
+            # the token is refreshed in memory all the same, the periodic save tries again
+            logger.exception("Can't save the refreshed token to %s", self.config_file)
+
     @staticmethod
-    def load_config(name="config.json"):
+    def load_config(name="config.json", save_refreshes=True):
         with open(name, "r", encoding="utf-8") as f:
             config_str = f.read()
             config = {**json.loads(config_str)}
@@ -578,6 +597,8 @@ class PSAClient:
                     config[new_el] = None
             psacc = PSAClient(**config)
             psacc.config_file = name
+            if save_refreshes:
+                psacc.save_refreshed_tokens_to(name)
             return psacc
 
     def set_record(self, value: bool):
