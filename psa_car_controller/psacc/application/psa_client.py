@@ -26,7 +26,7 @@ from psa_car_controller.psa.RemoteClient import RemoteClient
 from psa_car_controller.psa.RemoteCredentials import RemoteCredentials
 from psa_car_controller.psa.extra_api import API_ROOT, ExtraApi
 from psa_car_controller.psa.oauth import AUTH_LOGIN_REQUIRED, AUTH_TEMPORARY, AUTH_TEMPORARY_MESSAGE, \
-    OpenIdCredentialManager, Oauth2PSACCApiConfig, OauthAPIClient
+    OpenIdCredentialManager, Oauth2PSACCApiConfig, OauthAPIClient, rejects_access_token
 from .ecomix import Ecomix
 from psa_car_controller.psa.constants import realm_info, AUTHORIZE_SERVICE, INPROGRESS
 
@@ -267,6 +267,14 @@ class PSAClient:
                     events.record(events.API, "Status request failed: HTTP %s, code %s", ex.status,
                                   api_error_code(ex), vin=car.vin, level=logging.WARNING,
                                   same_as=("failed", ex.status, api_error_code(ex)))
+                    if rejects_access_token(ex):
+                        # the client already refreshed on this 401 and sent the request again, or the refresh
+                        # failed (PSA error, outage, rate limit): asking again now only spends another refresh.
+                        # A refresh token PSA rejected meanwhile raises AuthenticationRequiredException here.
+                        self._check_access_token()
+                        logger.warning("The API refused the access token for the status of %s, the next refresh "
+                                       "tries again", car.vin)
+                        break
                     if self._log_status_error(car, ex):
                         continue
                     break

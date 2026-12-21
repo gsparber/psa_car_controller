@@ -173,6 +173,10 @@ class OpenIdCredentialManager(CredentialManager):
         self.token_expires_at: Optional[float] = None
         self._scheduled_refresh = False
         self._scheduled_refresh_failures = 0
+        # refreshes after a 401 that failed in a row without PSA rejecting the token, and the monotonic time
+        # before which a 401 doesn't try again (REFRESH_RETRY_DELAYS): each 401 spent another of the 6 per 30 min
+        self._failed_refreshes = 0
+        self._refresh_retry_at: Optional[float] = None
         self._refresh_timer: Optional[threading.Timer] = None
         self._timer_lock = threading.Lock()
 
@@ -247,6 +251,8 @@ class OpenIdCredentialManager(CredentialManager):
         self.grant_rejected_at = None
         self.rejected_refresh_token = None
         self._scheduled_refresh_failures = 0
+        self._failed_refreshes = 0
+        self._refresh_retry_at = None
         try:
             expires_in = float(token_response.get("expires_in"))
         except (TypeError, ValueError):
@@ -259,8 +265,10 @@ class OpenIdCredentialManager(CredentialManager):
         """Refresh the access token, once for all the callers that saw it rejected at the same time.
 
         rejected_access_token is the access token the caller saw fail, the current one by default:
-        if another caller replaced it meanwhile, there is nothing left to refresh.
+        if another caller replaced it meanwhile, there is nothing left to refresh. Given, the refresh answers
+        a 401: after a failed one, the next 401s wait refresh_retry_delay() before trying again.
         """
+        after_401 = rejected_access_token is not None
         if rejected_access_token is None:
             rejected_access_token = self.access_token
         with self._refresh_lock:
@@ -276,11 +284,19 @@ class OpenIdCredentialManager(CredentialManager):
                 # don't send PSA a refresh token it already refused, until the rare retry
                 logger.debug("The refresh token was rejected, waiting for a new login")
                 return False
+            if after_401 and self._refresh_retry_at is not None and time.monotonic() < self._refresh_retry_at:
+                logger.debug("the last refresh failed, the next one in %.0fs",
+                             self._refresh_retry_at - time.monotonic())
+                return False
             self._refreshing = True
             try:
-                return self._refresh_with_retries()
+                refreshed = self._refresh_with_retries()
             finally:
                 self._refreshing = False
+            if not refreshed and not self.needs_login:
+                self._failed_refreshes += 1
+                self._refresh_retry_at = time.monotonic() + refresh_retry_delay(self._failed_refreshes)
+            return refreshed
 
     @rate_limit(6, 1800)
     def _refresh_with_retries(self) -> bool:
