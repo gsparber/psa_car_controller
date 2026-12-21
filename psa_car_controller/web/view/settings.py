@@ -15,7 +15,8 @@ from psa_car_controller.psa.oauth import rejected_grant_hint
 from psa_car_controller.psa.otp.otp import CONFIG_NAME as OTP_CONFIG_NAME
 from psa_car_controller.psacc.application.ha_mqtt import sends_unencrypted
 from psa_car_controller.web import units
-from psa_car_controller.psa.RemoteClient import TOKEN_ACCOUNT_FAILED, TOKEN_RATE_LIMITED, TOKEN_REMOTE_FAILED
+from psa_car_controller.psa.RemoteClient import TOKEN_ACCOUNT_FAILED, TOKEN_NETWORK_FAILED, TOKEN_RATE_LIMITED, \
+    TOKEN_REMOTE_FAILED
 from psa_car_controller.web.app import dash_app
 from psa_car_controller.web.view import activity, ui
 from psa_car_controller.web.view.car_access import REMOTE_OFF_HINT, app, read
@@ -60,6 +61,8 @@ TOKEN_ERROR_TEXT = {
                           "own. If this doesn't stop, log in again from Advanced setup below.",
     TOKEN_REMOTE_FAILED: "The remote token can't be refreshed. If reconnecting doesn't help, the OTP has probably "
                          "expired: request a new SMS code below.",
+    TOKEN_NETWORK_FAILED: "PSA's remote server didn't answer (timeout or network error). The OTP setup is kept and it "
+                          "retries on its own, no new SMS code is needed.",
 }
 
 
@@ -173,7 +176,8 @@ def _remote(state, error=None):
                          color="danger"),
                dbc.Button([html.I(className="bi bi-arrow-repeat me-2"), "Reconnect"], id=RECONNECT, n_clicks=0,
                           color="secondary", className="w-100 big-button mb-3")]
-    if error != TOKEN_ACCOUNT_FAILED:  # the OTP is fine then, a new one would only use up an SMS
+    # the OTP is fine then, a new one would only use up an SMS
+    if error not in (TOKEN_ACCOUNT_FAILED, TOKEN_NETWORK_FAILED):
         content.append(html.Div(otp_form(), className="card-block"))
     return content
 

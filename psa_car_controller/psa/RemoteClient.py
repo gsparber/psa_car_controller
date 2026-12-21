@@ -9,10 +9,10 @@ from os import environ
 from typing import Callable, List, Optional
 
 import paho.mqtt.client as mqtt
-from psa_car_controller.psa.oauth2_client import OAuthError
+from psa_car_controller.psa.oauth2_client import OAuthError, TOKEN_TIMEOUT_IN_S
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
-from requests import RequestException, Timeout
+from requests import ConnectionError as RequestsConnectionError, RequestException, Timeout
 
 from psa_car_controller.psacc.model.car import Cars
 from psa_car_controller.psacc.model.car_status import status_updated_at
@@ -72,12 +72,26 @@ API_UPDATE_DELAY = 60
 API_UPDATE_MAX_DELAY = 30 * 60
 # the SMS endpoint regularly takes longer than the default timeout to answer
 SMS_TIMEOUT_IN_S = 20
-# RemoteClient.token_error values
+# RemoteClient.token_error values; TOKEN_NETWORK_FAILED: PSA didn't answer, the OTP is fine and a retry can help
 TOKEN_RATE_LIMITED, TOKEN_ACCOUNT_FAILED, TOKEN_REMOTE_FAILED = "rate_limited", "account_failed", "remote_failed"
+TOKEN_NETWORK_FAILED = "network_failed"
+# An OTP code sent without an answer (timeout, dropped connection, server error) may have been used up by PSA, or
+# not: no new one is asked for before this many seconds, the codes are few (get_otp_code). Reconnect asks at once.
+OTP_UNANSWERED_RETRY_DELAY = KEEPALIVE_RETRY_PERIOD
 
 
 class RemoteException(Exception):
     pass
+
+
+class RemoteServerError(Exception):
+    """The remote token endpoint answered with an HTTP 5xx: an outage, not a verdict on the token or the OTP."""
+
+
+def _raise_for_server_error(res):
+    status = getattr(res, "status_code", None)
+    if isinstance(status, int) and status >= 500:
+        raise RemoteServerError(f"HTTP {status}")
 
 
 class SmsRequestException(RemoteException):
@@ -169,6 +183,8 @@ class RemoteClient:
         self._api_update_attempts = {}
         self._api_update_stopped = False
         self.remote_token_last_update: Optional[datetime] = None
+        # time.monotonic() before which no new OTP code is asked for, after one got no answer
+        self._otp_retry_at: Optional[float] = None
         # consecutive disconnects because the broker refused the remote credentials, reset on a
         # successful connect: exposed on /health so a dead remote control doesn't go unnoticed
         self.mqtt_auth_failures = 0
@@ -505,6 +521,7 @@ class RemoteClient:
     def start(self):
         self.mqtt_auth_failures = 0
         self.token_error = None  # a reconnect or a new OTP starts afresh, the refresh below tells again
+        self._otp_retry_at = None  # asked for by the user: an OTP code may be spent
         with self._api_update_lock:
             self._api_update_stopped = False
         return self._connect_mqtt()
@@ -643,23 +660,11 @@ class RemoteClient:
                 if bad_remote_token:
                     logger.warning("remote_refresh_token isn't defined")
                 else:
-                    res = self.manager.post(REMOTE_URL + self.account_info.client_id,
-                                            json={"grant_type": "refresh_token",
-                                                  "refresh_token": self.remoteCredentials.refresh_token},
-                                            headers=self.headers, timeout=TIMEOUT_IN_S)
-                    data = res.json()
-                    logger.debug("refresh_remote_token: %s", data)
-                    if "access_token" in data:
-                        self.remoteCredentials.access_token = data["access_token"]
-                        bad_remote_token = False
-                        if "refresh_token" in data:
-                            self.remoteCredentials.refresh_token = data["refresh_token"]
-                    else:
-                        logger.error("can't refresh_remote_token: %s\n Create a new one", data)
-                        bad_remote_token = True
-                if bad_remote_token:
-                    otp_code = self.get_otp_code()
-                    self._get_remote_access_token(otp_code)
+                    bad_remote_token = not self._remote_refresh_grant()
+                if bad_remote_token and not self._remote_token_from_otp():
+                    self._token_failed(TOKEN_NETWORK_FAILED)
+                    return False
+                self._otp_retry_at = None
                 self.remote_token_last_update = datetime.now()
                 self.mqtt_client.username_pw_set("IMA_OAUTH_ACCESS_TOKEN", self.remoteCredentials.access_token)
                 self.token_error = None
@@ -673,10 +678,48 @@ class RemoteClient:
                 logger.error("Can't refresh remote token: access token refresh failed: %s", e)
                 self._token_failed(TOKEN_ACCOUNT_FAILED)
                 return False
+            except (Timeout, RequestsConnectionError, RemoteServerError) as e:
+                # PSA didn't answer: nothing says the OTP or the remote token is wrong
+                logger.error("Can't refresh remote token, PSA didn't answer (%s: %s): retried later, the OTP setup "
+                             "is kept", type(e).__name__, e)
+                self._token_failed(TOKEN_NETWORK_FAILED)
+                return False
             except (RequestException, KeyError, AttributeError, RemoteException, ConfigException):
                 logger.exception("Can't refresh remote token, please redo otp procedure")
                 self._token_failed(TOKEN_REMOTE_FAILED)
                 return False
+
+    def _remote_token_from_otp(self) -> bool:
+        """A new remote token with a new OTP code, False while the last code is unanswered: no new one yet."""
+        if self._otp_retry_at is not None and time.monotonic() < self._otp_retry_at:
+            logger.warning("Can't refresh remote token: the last OTP code got no answer from PSA, no new one before "
+                           "%.0fs", self._otp_retry_at - time.monotonic())
+            return False
+        try:
+            self._get_remote_access_token(self.get_otp_code())
+        except (Timeout, RequestsConnectionError, RemoteServerError):
+            # whether PSA took the code is unknown: the next one waits
+            self._otp_retry_at = time.monotonic() + OTP_UNANSWERED_RETRY_DELAY
+            raise
+        return True
+
+    def _remote_refresh_grant(self) -> bool:
+        """A new remote access token from the remote refresh token, False if PSA refused it."""
+        res = self.manager.post(REMOTE_URL + self.account_info.client_id,
+                                json={"grant_type": "refresh_token",
+                                      "refresh_token": self.remoteCredentials.refresh_token},
+                                headers=self.headers, timeout=TOKEN_TIMEOUT_IN_S)
+        # not a refused remote token: it is kept, an OTP code wouldn't help
+        _raise_for_server_error(res)
+        data = res.json()
+        logger.debug("refresh_remote_token: %s", data)
+        if "access_token" not in data:
+            logger.error("can't refresh_remote_token: %s\n Create a new one", data)
+            return False
+        self.remoteCredentials.access_token = data["access_token"]
+        if "refresh_token" in data:
+            self.remoteCredentials.refresh_token = data["refresh_token"]
+        return True
 
     def get_sms_otp_code(self):
         url = "https://api.groupe-psa.com/applications/cvs/v4/mobile/smsCode?client_id=" + self.account_info.client_id
@@ -720,7 +763,8 @@ class RemoteClient:
     def _get_remote_access_token(self, password):
         res = self.manager.post(REMOTE_URL + self.account_info.client_id,
                                 json={"grant_type": "password", "password": password},
-                                headers=self.headers, timeout=TIMEOUT_IN_S)
+                                headers=self.headers, timeout=TOKEN_TIMEOUT_IN_S)
+        _raise_for_server_error(res)
         data = res.json()
         try:
             self.remoteCredentials.access_token = data["access_token"]
