@@ -44,8 +44,10 @@ class TestUnit(unittest.TestCase):
         car.status.get_energy('Electric').charging.status = DISCONNECTED
         remote_client.vehicles_list.get_car_by_vin = MagicMock(return_value=car)
         remote_client.wakeup = MagicMock()
+        charging_state = {'hmi_state': 1, 'rate': 1, 'remaining_time': 1}
+        remote_client._get_vehicle_events(vin).add({"vin": vin, "charging_state": charging_state})
         # WHEN
-        remote_client._fix_not_updated_api({'rate': 1, 'remaining_time': 1}, vin)
+        remote_client._fix_not_updated_api(charging_state, vin)
         # THEN a wakeup is scheduled 60s later, outside the mqtt callback
         patched_timer.assert_called_once_with(60, remote_client._delayed_api_update, args=[vin])
         remote_client.wakeup.assert_not_called()

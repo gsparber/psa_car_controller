@@ -49,19 +49,30 @@ def parse_event_date(value):
         return None
 
 
+def charging_state_of(charging_state: dict) -> tuple:
+    """(hmi_state, plugged) of the charging_state of an event, None for a value it doesn't have."""
+    charging_state = charging_state or {}
+    cable_detected = charging_state.get("cable_detected")
+    # cable_detected is inverted: 0 when plugged
+    return charging_state.get("hmi_state"), None if cable_detected is None else cable_detected == 0
+
+
+def charging_in_progress(charging: tuple) -> bool:
+    """(hmi_state, plugged) says the car charges: hmi_state InProgress. A rate or a remaining time alone doesn't,
+    both are left over after a charge on some cars. plugged isn't used, what cable_detected means is guessed."""
+    return CHARGING_STATUS.get(charging[0]) == "InProgress"
+
+
 def parse_event(payload: dict) -> dict:
     """The values of a vehicle event which are used, a missing or null part gives None values."""
-    charging = payload.get("charging_state") or {}
     precond = payload.get("precond_state") or {}
     doors = payload.get("doors_state") or {}
-    cable_detected = charging.get("cable_detected")
     opening = doors.get("doors_opening_state") or []
     return {
         "date": parse_event_date(payload.get("date")),
         "counter": payload.get("obj_counter"),
         "content": {key: value for key, value in payload.items() if key not in BOOKKEEPING_KEYS},
-        # cable_detected is inverted: 0 when plugged
-        "charging": (charging.get("hmi_state"), None if cable_detected is None else cable_detected == 0),
+        "charging": charging_state_of(payload.get("charging_state")),
         "doors": doors.get("doors_locking_state"),
         "door_opening": {identifier: bool(opening[index]) for index, identifier in enumerate(DOOR_IDENTIFIERS)
                          if index < len(opening)},

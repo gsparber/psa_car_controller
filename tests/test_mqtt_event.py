@@ -189,11 +189,19 @@ class TestMqttEvents(unittest.TestCase):
         self.assertEqual("Disconnected", rest_charging_status(self.car.status))
         self.timer.assert_called_once_with(60, self.rc._delayed_api_update, args=[VIN])
 
-    def test_duplicate_charging_event_still_checks_the_api(self):
-        # cars answering every wakeup with the same charging event rely on it (#1130)
+    def test_duplicate_charging_event_does_not_wake_up_again(self):
+        # the same event with a new date tells nothing new: waking the car up again for it only drains its
+        # 12V battery. A charge that goes on changes its level or remaining time, see the next test (#1130)
         self.send(payload("2026-08-30T13:00:00Z", 1, hmi_state=1, rate=7))
         self.rc._api_update_timers.clear()
         self.send(payload("2026-08-30T13:05:00Z", 2, hmi_state=1, rate=7))
+        self.assertEqual(1, self.timer.call_count)
+
+    def test_changed_charging_event_still_checks_the_api(self):
+        # cars answering every wakeup with a charging event the api doesn't catch up with rely on it (#1130)
+        self.send(payload("2026-08-30T13:00:00Z", 1, hmi_state=1, rate=7, soc=58))
+        self.rc._api_update_timers.clear()
+        self.send(payload("2026-08-30T13:05:00Z", 2, hmi_state=1, rate=7, soc=59))
         self.assertEqual(2, self.timer.call_count)
 
     def test_event_without_date_or_counter_is_taken(self):

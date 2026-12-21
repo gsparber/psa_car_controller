@@ -23,7 +23,7 @@ from psa_car_controller.psa.constants import INPROGRESS, DEFAULT_PRECONDITIONING
 from psa_car_controller.psa import precond_programs
 from psa_car_controller.psa.mqtt_client import MqttClient
 from psa_car_controller.psa.mqtt_event import VehicleEvents, CHANGED, OUT_OF_ORDER, describe_event, \
-    parse_event_date, rest_charging_status
+    parse_event_date, rest_charging_status, charging_in_progress, charging_state_of
 from psa_car_controller.psa.mqtt_request import MQTTRequest
 from psa_car_controller.psa.oauth import OpenIdCredentialManager
 from psa_car_controller.psa.remote_commands import RemoteCommand, RemoteCommands, RC_SUCCESS, \
@@ -302,9 +302,11 @@ class RemoteClient:
                 else:
                     self._on_command_answer(data)
             elif msg.topic.startswith(MQTT_EVENT_TOPIC):
-                charge_info = data["charging_state"]
-                if not self._on_vehicle_event(data):
+                result = self._on_vehicle_event(data)
+                if result == OUT_OF_ORDER:
                     return
+                # the same event again (the car repeats them with a new date) is no news of a charge either
+                charge_info = data["charging_state"] if result == CHANGED else None
             self._fix_not_updated_api(charge_info, data["vin"], data.get("date"))
         except KeyError:
             logger.exception("on_mqtt_message:")
@@ -424,19 +426,19 @@ class RemoteClient:
                 self.vehicle_events[vin] = VehicleEvents(vin)
             return self.vehicle_events[vin]
 
-    def _on_vehicle_event(self, data) -> bool:
-        """Take a vehicle event into account, False if it is older than one already received."""
+    def _on_vehicle_event(self, data) -> str:
+        """Take a vehicle event into account: CHANGED, DUPLICATE or OUT_OF_ORDER (older than one already received)."""
         vin = data["vin"]
         result = self._get_vehicle_events(vin).add(data)
         if result == OUT_OF_ORDER:
-            return False
+            return result
         if result == CHANGED:
             events.record(events.MQTT, "Event: %s", describe_event(data), vin=vin)
             programs = (data.get("precond_state") or {}).get("programs")
             if programs:
                 self._store_precond_programs(vin, programs)
             self.apply_mqtt_state(self.vehicles_list.get_car_by_vin(vin))
-        return True
+        return result
 
     def apply_mqtt_state(self, car):
         """Overwrite the parts of car.status which changed on mqtt after the api reported them.
@@ -448,10 +450,18 @@ class RemoteClient:
             return
         self.vehicle_events[car.vin].apply(car.status)
 
+    def _mqtt_charging(self, vin) -> bool:
+        """The last vehicle event of vin says the car charges (hmi_state InProgress), False if there is none."""
+        with self._vehicle_events_lock:
+            vehicle_events = self.vehicle_events.get(vin)
+        last = vehicle_events.last if vehicle_events is not None else None
+        return last is not None and charging_in_progress(last["charging"])
+
     def _fix_not_updated_api(self, charge_info, vin, event_date=None):
-        # Only a real charging rate counts: some cars (seen on an e-2008) keep reporting a stale
-        # remaining_time while unplugged, so every answer to a wakeup triggered another wakeup.
-        if charge_info is not None and charge_info.get('rate', 0) == 0:
+        # Only the charging state counts: some cars (seen on an e-2008) keep reporting a stale
+        # remaining_time while unplugged, and a rate can be left over from a charge that stopped, so
+        # every answer to a wakeup triggered another wakeup.
+        if charge_info is not None and not charging_in_progress(charging_state_of(charge_info)):
             with self._api_update_lock:
                 self._api_update_attempts.pop(vin, None)  # not charging: the next charge starts afresh
         elif charge_info is not None:
@@ -499,7 +509,12 @@ class RemoteClient:
                 return
         try:
             car = self.vehicles_list.get_car_by_vin(vin=vin)
-            if car and rest_charging_status(car.status) != INPROGRESS:
+            if not self._mqtt_charging(vin):
+                # stopped, unplugged or unknown since the event that scheduled this: nothing to fix
+                logger.info("%s doesn't charge on MQTT anymore, no wakeup", vin)
+                with self._api_update_lock:
+                    self._api_update_attempts.pop(vin, None)
+            elif car and rest_charging_status(car.status) != INPROGRESS:
                 if self.wakeup(vin):
                     with self._api_update_lock:
                         self._api_update_attempts[vin] = self._api_update_attempts.get(vin, 0) + 1
