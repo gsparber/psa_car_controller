@@ -355,6 +355,84 @@ class TestChargeControlStatus(unittest.TestCase):
 
         self.assertEqual(1, self.stops())
 
+    # the level is too old to decide from: a warning, no stop from an estimate (owner's choice, v4.1.3)
+
+    def too_old_warnings(self, record):
+        return [c for c in record.call_args_list if c.args[1].startswith("Battery level too old")]
+
+    def test_api_errors_during_a_charge_are_warned_once_without_a_stop(self):
+        # GIVEN a charge over the limit as last seen, then the API answers HTTP 500/503 to every status request
+        self.set_status(get_status(charging(), level=85, minutes_old=600))
+        self.car._status_failures = EMPTY_STATUS_LIMIT
+
+        def api_error(vin, **_):
+            self.car.status_request_failed()
+            return self.car.status
+
+        self.psacc.get_vehicle_info.side_effect = api_error
+        cc = self.charge_control(threshold=80)
+        with patch("psa_car_controller.psacc.application.charge_control.events.record") as record:
+            for _ in range(5):
+                cc.process()
+
+        # THEN no stop is sent from the old level, the car is woken up once, and the warning is given once
+        self.assertEqual(0, self.stops())
+        self.remote.wakeup.assert_called_once_with(VIN)
+        warnings = self.too_old_warnings(record)
+        self.assertEqual(1, len(warnings))
+        self.assertIn("the API doesn't answer", warnings[0].args[2])
+        self.assertIn("the last level is 85 %", warnings[0].args[3])
+        self.assertEqual(30, warnings[0].kwargs["level"])  # logging.WARNING
+
+    def test_the_warning_comes_again_after_a_new_level(self):
+        cc = self.charge_control(threshold=80)
+        with patch("psa_car_controller.psacc.application.charge_control.events.record") as record:
+            self.set_status(get_status(charging(), level=60, minutes_old=600), outdated=True)
+            cc.process()
+            cc.process()
+            self.set_status(get_status(charging(), level=62))
+            cc.process()
+            self.set_status(get_status(charging(), level=62, minutes_old=600), outdated=True)
+            cc.process()
+        self.assertEqual(2, len(self.too_old_warnings(record)))
+        self.assertEqual(0, self.stops())
+
+    def test_an_unknown_level_is_said_not_invented(self):
+        self.set_status(get_status(charging(), level=None, minutes_old=600), outdated=True)
+        with patch("psa_car_controller.psacc.application.charge_control.events.record") as record:
+            self.charge_control(threshold=80).process()
+        warnings = self.too_old_warnings(record)
+        self.assertEqual(1, len(warnings))
+        self.assertEqual("no level is known", warnings[0].args[3])
+        self.assertEqual(0, self.stops())
+
+    def test_a_level_the_car_did_not_update_is_warned_too(self):
+        # the API answers, but the charging car sent nothing for more than STALE_CHARGE_TIMEOUT
+        self.set_status(get_status(charging(), level=85, minutes_old=ChargeControl.STALE_CHARGE_TIMEOUT + 10))
+        with patch("psa_car_controller.psacc.application.charge_control.events.record") as record:
+            self.charge_control(threshold=80).process()
+        warnings = self.too_old_warnings(record)
+        self.assertEqual(1, len(warnings))
+        self.assertIn("the car doesn't send its level", warnings[0].args[2])
+        self.assertEqual(0, self.stops())
+
+    def test_no_warning_without_an_automatic_stop(self):
+        self.set_status(get_status(charging(), minutes_old=600), outdated=True)
+        with patch("psa_car_controller.psacc.application.charge_control.events.record") as record:
+            self.charge_control(threshold=100).process()
+        self.assertEqual([], self.too_old_warnings(record))
+
+    def test_watch_only_is_warned_without_a_command(self):
+        self.set_status(get_status(charging(), minutes_old=600), outdated=True)
+        cc = self.charge_control(threshold=80)
+        cc.watch_only = True
+        with patch("psa_car_controller.psacc.application.charge_control.events.record") as record:
+            cc.process()
+            cc.process()
+        self.assertEqual(1, len(self.too_old_warnings(record)))
+        self.remote.wakeup.assert_not_called()
+        self.assertEqual(0, self.stops())
+
     # the API answers, but with an old status
 
     def test_old_level_during_a_charge_doesnt_stop_it_but_wakes_the_car_up(self):

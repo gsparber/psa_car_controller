@@ -109,6 +109,8 @@ class ChargeControl:
         # remote control off: the charge is followed and estimated, nothing is sent to the car
         self.watch_only = False
         self._would_stop_noted = False
+        # the warning that the level of the charge is too old to decide from was given, once per time it is
+        self._too_old_warned = False
 
     def set_estimate(self, estimate, stop_margin=0):
         """estimate: stop when the level estimated between two reports reaches the limit. Without it, stop_margin %
@@ -505,6 +507,7 @@ class ChargeControl:
                 logger.info("charging status of %s is %s, battery level: %s%s%s", self.vin, status, level,
                             "" if estimated is None else f" (estimated {estimated:.1f})",
                             " (too old to decide from)" if stale else "")
+            self._warn_if_too_old(vehicle_status, status == INPROGRESS and (outdated or stale), outdated, level)
             if self.watch_only:
                 self._watch(status, level, estimated, hit_threshold, outdated or stale)
                 return
@@ -539,6 +542,26 @@ class ChargeControl:
             logger.exception("Probably can't retrieve all information from API:")
         except BaseException:
             logger.exception("Charge control:")
+
+    def _warn_if_too_old(self, vehicle_status, too_old, outdated, level):
+        """A charge whose level is too old to decide the stop from: said once, as a warning, until a new level
+        comes. Nothing else changes: no stop is sent from an estimate (it could stop a charge that is far from the
+        limit, or let one pass it), the car is woken up by force_update() as rarely as before, and a stop hour is
+        still enforced."""
+        if not too_old:
+            self._too_old_warned = False
+            return
+        if self._too_old_warned or (self.percentage_threshold >= 100 and self._next_stop_hour is None):
+            return
+        self._too_old_warned = True
+        updated_at = vehicle_status.get_energy('Electric').updated_at
+        since = "an unknown time" if updated_at is None else f"{as_utc(updated_at).astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+        why = "the API doesn't answer" if outdated else "the car doesn't send its level"
+        known = f"the last level is {level} % from {since}" if level is not None else "no level is known"
+        logger.warning("The automatic stop of %s can't decide: %s, %s", self.vin, why, known)
+        events.record(events.CHARGE_CONTROL, "Battery level too old for the automatic stop: %s, %s. No stop is sent "
+                      "from an estimate, the limit may be passed: the car is woken up now and then and the limit is "
+                      "checked again with the next level", why, known, vin=self.vin, level=logging.WARNING)
 
     def _postpone_charge_hour(self, now):
         """The delayed charge starts soon but the limit is reached: the charge hour goes an hour back."""
@@ -644,7 +667,7 @@ class ChargeControl:
         chd.pop("psacc")
         chd.pop("_last_wakeup")
         for name in ("_last_stop_at", "_level_points", "_speed_factor", "_speed_factor_source", "_state",
-                     "_would_stop_noted"):
+                     "_would_stop_noted", "_too_old_warned"):
             chd.pop(name, None)
         chd["auto_stop"] = self.get_state()
         return chd
