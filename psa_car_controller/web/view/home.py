@@ -365,13 +365,26 @@ def sheet_rows(car: Car):
     ], class_name="sheet-rows")
 
 
+def login_notice():
+    """PSA refused the login: nothing new comes before a new one, which only the settings page can start."""
+    if not read(lambda: app().myp.manager.needs_login, False):
+        return None
+    return dbc.Alert([html.I(className="bi bi-exclamation-octagon-fill me-2", **{"aria-hidden": "true"}),
+                      html.Strong("Login refused by PSA. "),
+                      "The car can't be read until you log in again, the data below is the last one received. ",
+                      dcc.Link("Log in again", href=dash_app.get_relative_path("/config"), className="alert-link")],
+                     color="danger", className="login-notice")
+
+
 def render_status(car: Car, pending=None):
+    notice = login_notice()
     if car.status is None:
-        return dbc.Alert("No status received from the car yet.", color="warning")
+        return [notice, dbc.Alert("No status received from the car yet.", color="warning")]
     remote = remote_ready()
     unit = units.current()
+    # in the panel: over the stage, the map and its floating title would cover it
     return [*_stage(car, remote, unit),
-            html.Div([html.Div(className="panel-grabber", **{"aria-hidden": "true"}), _hero(car),
+            html.Div([html.Div(className="panel-grabber", **{"aria-hidden": "true"}), notice, _hero(car),
                       _tiles(car, remote, pending), *_facts(car), sheet_rows(car), report_line(car)],
                      className="car-panel")]
 

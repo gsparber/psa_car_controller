@@ -36,6 +36,7 @@ def get_client(*responses) -> PSAClient:
     client = PSAClient.__new__(PSAClient)  # bypass __init__, it does I/O
     client.vehicles_list = Cars([Car(VIN, "vehicle-id", "Peugeot")])
     client.remote_client = MagicMock()
+    client.manager = MagicMock(needs_login=False)  # logged in: PSA hasn't refused the login
     client._record_enabled = False
     vehicles_api = MagicMock()
     vehicles_api.get_vehicle_status.side_effect = list(responses)

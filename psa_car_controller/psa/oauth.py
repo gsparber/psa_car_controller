@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from psa_car_controller.psa.oauth2_client import CredentialManager, OAuthError, ServiceInformation
 from requests import Response, RequestException
 
+from psa_car_controller.common import events
 from psa_car_controller.common.utils import rate_limit, RateLimitException, TIMEOUT_IN_S
 from psa_car_controller.psa import connected_car_api
 from psa_car_controller.psa.connected_car_api import ApiClient
@@ -330,6 +331,9 @@ class OpenIdCredentialManager(CredentialManager):
                 else:
                     logger.error("Can't refresh token, please reconnect from the config web page: %s.%s",
                                  e, rejected_grant_hint(e))
+                    # once per refused login: the status requests it stops are counted on their own event
+                    events.record(events.API, "Login refused by PSA (%s): log in again from the settings page.%s",
+                                  e.error, rejected_grant_hint(e), level=logging.ERROR)
                 self.grant_rejected_at = time.monotonic()
                 self.rejected_refresh_token = sent_refresh_token
                 break

@@ -299,16 +299,24 @@ class PSAClient:
                                   same_as=("status", *status_key(car.status)))
                     return car.status
         except AuthenticationRequiredException:
-            requests.last_error = "authentication"
-            requests.requests["authentication"] += 1
-            events.record(events.API, "Status not asked for: no valid login", vin=car.vin, level=logging.WARNING,
-                          same_as=("no login",))
+            self._status_without_login(car, requests)
             raise
         # keep the last status: the API often fails for a moment, and an empty one breaks the UI and charge control
         failures = car.status_request_failed()
         if car.status is not None and failures == EMPTY_STATUS_LIMIT:
             logger.error("No status of %s from the API for %d requests, the last one is outdated", car.vin, failures)
         return car.status
+
+    def _status_without_login(self, car: Car, requests: StatusRequests):
+        requests.last_error = "authentication"
+        requests.requests["authentication"] += 1
+        events.record(events.API, "Status not asked for: no valid login", vin=car.vin, level=logging.WARNING,
+                      same_as=("no login",))
+        # the kept status gets the outdated warning: a refused login at once, a temporary problem like any failure
+        if self.manager.needs_login:
+            car.status_login_refused()
+        else:
+            car.status_request_failed()
 
     def status_requests(self, vin) -> StatusRequests:
         # created here: clients made without __init__ (tests) have it too

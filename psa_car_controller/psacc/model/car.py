@@ -185,6 +185,12 @@ class Car:
         self._status_failures += 1
         return self._status_failures
 
+    def status_login_refused(self) -> int:
+        """A status not asked for because PSA refused the login: outdated at once, no new status comes before a new
+        login, while a parked car with a working login only answers the same status again."""
+        self._status_failures = max(self._status_failures + 1, EMPTY_STATUS_LIMIT)
+        return self._status_failures
+
     def status_request_succeeded(self):
         self._status_failures = 0
 
