@@ -151,6 +151,7 @@ class TestFilesStayComplete(TempDirTest):
         client = MagicMock()
         client.manager.refresh_token = "refresh"
         client.manager.proxies = {}
+        client.manager.is_refused.return_value = False
         client.service_information.client_secret = "secret"
         client.abrp = {}
         client.remote_client.remoteCredentials.refresh_token = "remote"

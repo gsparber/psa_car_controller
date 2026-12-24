@@ -326,7 +326,7 @@ class TestPSAClientServices(unittest.TestCase):
         client = PSAClient.__new__(PSAClient)
         client.api_config = psa_client_module.Oauth2PSACCApiConfig()
         client.manager = MagicMock(access_token="token-1", needs_login=False)
-        client.manager.rejected_grant_retry_due.return_value = False
+        client.manager.login_retry_due.return_value = False
         client.api_config.api_key["client_id"] = "id"
         root = client.root_api_client()
         self.assertEqual(API_ROOT, root.configuration.host)

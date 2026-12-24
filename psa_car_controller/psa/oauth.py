@@ -8,7 +8,7 @@ import re
 import string
 import threading
 import time
-from typing import Tuple
+from typing import Callable, Tuple
 
 from http import HTTPStatus
 from typing import Optional
@@ -165,6 +165,11 @@ class OpenIdCredentialManager(CredentialManager):
         self.grant_rejected_at: Optional[float] = None
         # the refresh token PSA rejected: it is only sent again by the rare retry above
         self.rejected_refresh_token: Optional[str] = None
+        # every refresh token PSA rejected since the last good answer: one read from config.json is never one of them
+        self._refused_refresh_tokens = set()
+        # reads the refresh token in config.json, set by the client once the file is its own: another tool or a new
+        # config may have put a working one there, which this instance would never read again on its own
+        self.stored_refresh_token: Optional[Callable[[], Optional[str]]] = None
         # one refresh at a time: the refresh thread, the remote client and web requests all
         # refresh on a 401, and each extra refresh burns the rate limit (6 per 30 min)
         self._refresh_lock = threading.RLock()
@@ -229,6 +234,32 @@ class OpenIdCredentialManager(CredentialManager):
     def rejected_grant_retry_due(self) -> bool:
         return self.needs_login and time.monotonic() - self.grant_rejected_at >= REJECTED_GRANT_RETRY_DELAY
 
+    def is_refused(self, refresh_token: Optional[str]) -> bool:
+        """True for a refresh token PSA rejected since the last good answer."""
+        return bool(refresh_token) and (refresh_token == self.rejected_refresh_token
+                                        or refresh_token in self._refused_refresh_tokens)
+
+    def take_stored_refresh_token(self) -> bool:
+        """With the login refused: True if config.json holds a refresh token PSA hasn't refused, which is the one
+        sent from now on. One refused as well isn't taken again, so it can't start a loop."""
+        if not self.needs_login or self.stored_refresh_token is None:
+            return False
+        try:
+            stored = self.stored_refresh_token()
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Can't read the stored refresh token")
+            return False
+        if not stored or stored == self.refresh_token or self.is_refused(stored):
+            return False
+        logger.warning("config.json holds another refresh token than the one PSA refused, trying it")
+        self.refresh_token = stored
+        return True
+
+    def login_retry_due(self) -> bool:
+        """Whether PSA is worth asking while the login is refused: at once with another refresh token from
+        config.json, with the refused one only after the retry delay."""
+        return self.take_stored_refresh_token() or self.rejected_grant_retry_due()
+
     def refresh_failure_is_temporary(self) -> bool:
         """True if having no usable access token can be fixed by trying again, without a new login."""
         if self.needs_login:
@@ -251,6 +282,7 @@ class OpenIdCredentialManager(CredentialManager):
         # a new login or a successful refresh: the grant is good again
         self.grant_rejected_at = None
         self.rejected_refresh_token = None
+        self._refused_refresh_tokens.clear()
         self._scheduled_refresh_failures = 0
         self._failed_refreshes = 0
         self._refresh_retry_at = None
@@ -280,8 +312,7 @@ class OpenIdCredentialManager(CredentialManager):
                     and self.access_token != rejected_access_token:
                 logger.debug("access token already refreshed meanwhile")
                 return True
-            if self.needs_login and self.refresh_token == self.rejected_refresh_token \
-                    and not self.rejected_grant_retry_due():
+            if self.needs_login and self.is_refused(self.refresh_token) and not self.rejected_grant_retry_due():
                 # don't send PSA a refresh token it already refused, until the rare retry
                 logger.debug("The refresh token was rejected, waiting for a new login")
                 return False
@@ -336,6 +367,8 @@ class OpenIdCredentialManager(CredentialManager):
                                   e.error, rejected_grant_hint(e), level=logging.ERROR)
                 self.grant_rejected_at = time.monotonic()
                 self.rejected_refresh_token = sent_refresh_token
+                if sent_refresh_token:
+                    self._refused_refresh_tokens.add(sent_refresh_token)
                 break
             except RequestException as e:
                 # the server is unreachable, the token itself might still be fine

@@ -195,7 +195,7 @@ class PSAClient:
         return True
 
     def _check_access_token(self):
-        if self.manager.rejected_grant_retry_due():
+        if self.manager.login_retry_due():
             try:
                 self.manager.refresh_token_now()
             except RateLimitException as e:
@@ -566,6 +566,12 @@ class PSAClient:
                 config["refresh_token"] = self._stored_refresh_token(name)
                 if config["refresh_token"]:
                     logger.warning("No refresh token in memory, keeping the one in %s", name)
+            elif self.manager.is_refused(config["refresh_token"]):
+                # nor over another one, which another tool or a new config put there: it might be accepted
+                stored = self._stored_refresh_token(name)
+                if stored and stored != config["refresh_token"]:
+                    config["refresh_token"] = stored
+                    logger.warning("The refresh token in memory was refused, keeping the other one in %s", name)
             config_str = json.dumps(config, sort_keys=True, indent=4).encode("utf8")
             new_hash = md5(config_str).hexdigest()
             if force or self._config_hash != new_hash:
@@ -591,6 +597,7 @@ class PSAClient:
         A rejected refresh doesn't call it, the stored token stays as it is.
         """
         self.config_file = name
+        self.manager.stored_refresh_token = lambda: self._stored_refresh_token(self.config_file)
         if self._save_refreshed_config not in self.manager.refresh_callbacks:
             self.manager.refresh_callbacks.append(self._save_refreshed_config)
 

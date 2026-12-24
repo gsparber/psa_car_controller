@@ -151,7 +151,7 @@ class TestRefreshRemoteToken(unittest.TestCase):
         # publishes fail here without even trying, so the socket alone would still say "connected"
         remote_client = self.failing_client()
         remote_client.manager.needs_login = True
-        remote_client.manager.rejected_grant_retry_due.return_value = False
+        remote_client.manager.login_retry_due.return_value = False
         self.assertFalse(remote_client._refresh_remote_token(force=True))
         self.assertEqual(TOKEN_ACCOUNT_FAILED, remote_client.token_error)
 
@@ -285,7 +285,7 @@ class TestRefreshRemoteToken(unittest.TestCase):
         # GIVEN a remote client whose PSA refresh token was just rejected
         remote_client = get_remote_client()
         remote_client.manager.needs_login = True
-        remote_client.manager.rejected_grant_retry_due.return_value = False
+        remote_client.manager.login_retry_due.return_value = False
 
         # WHEN a forced refresh is requested
         refreshed = remote_client._refresh_remote_token(force=True)

@@ -663,7 +663,7 @@ class RemoteClient:
                     logger.debug("remote token refreshed %.0fs ago, skipping forced refresh",
                                  since_last_refresh)
                     return True
-            if self.manager.needs_login and not self.manager.rejected_grant_retry_due():
+            if self.manager.needs_login and not self.manager.login_retry_due():
                 logger.debug("Can't refresh remote token: waiting for a new login")
                 self._token_failed(TOKEN_ACCOUNT_FAILED)
                 return False

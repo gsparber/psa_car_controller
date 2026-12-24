@@ -370,6 +370,7 @@ class TestSaveConfig(unittest.TestCase):
         client = PSAClient.__new__(PSAClient)  # bypass __init__, it does I/O
         client._config_hash = None
         client.manager = MagicMock(refresh_token=refresh_token, proxies=None)
+        client.manager.is_refused.return_value = False
         client.service_information = MagicMock(client_secret="secret")
         client.abrp = {}
         client.remote_client = MagicMock()
