@@ -27,8 +27,13 @@ from psa_car_controller.psa.status_schema import STATUS_RESPONSE_TYPE, prepare_s
 logger = logging.getLogger(__name__)
 
 # PSA has answered invalid_grant during outages of its own, so a rejected refresh token is
-# tried again now and then instead of being given up on, but not on every API call.
+# tried again now and then instead of being given up on, but not on every API call: every
+# REJECTED_GRANT_RETRY_DELAY for REJECTED_GRANT_SHORT_RETRIES after the first rejection, then
+# every REJECTED_GRANT_LONG_RETRY_DELAY. A refusal lasting longer is no outage, and sending a
+# token PSA refused again and again is no use either. A new login works at once whatever the delay.
 REJECTED_GRANT_RETRY_DELAY = 1800
+REJECTED_GRANT_SHORT_RETRIES = 24 * 3600
+REJECTED_GRANT_LONG_RETRY_DELAY = 6 * 3600
 # the access token is refreshed this long before it expires, so API calls don't run into a 401
 REFRESH_BEFORE_EXPIRY = 300
 # never schedule the next refresh sooner than this, whatever expires_in says
@@ -163,6 +168,8 @@ class OpenIdCredentialManager(CredentialManager):
         self.last_refresh_error: Optional[Exception] = None
         # monotonic time of the last refresh PSA rejected, None while the grant is fine
         self.grant_rejected_at: Optional[float] = None
+        # monotonic time of the first one of these, for the retry delay
+        self.grant_first_rejected_at: Optional[float] = None
         # the refresh token PSA rejected: it is only sent again by the rare retry above
         self.rejected_refresh_token: Optional[str] = None
         # every refresh token PSA rejected since the last good answer: one read from config.json is never one of them
@@ -231,8 +238,16 @@ class OpenIdCredentialManager(CredentialManager):
         """True once PSA rejected the refresh token: only a new login can fix it."""
         return self.grant_rejected_at is not None
 
+    def rejected_grant_retry_delay(self) -> float:
+        """Seconds between two tries of a rejected refresh token, longer once it has been rejected for a day."""
+        now = time.monotonic()
+        first = self.grant_first_rejected_at if self.grant_first_rejected_at is not None else self.grant_rejected_at
+        if first is None or now - first < REJECTED_GRANT_SHORT_RETRIES:
+            return REJECTED_GRANT_RETRY_DELAY
+        return REJECTED_GRANT_LONG_RETRY_DELAY
+
     def rejected_grant_retry_due(self) -> bool:
-        return self.needs_login and time.monotonic() - self.grant_rejected_at >= REJECTED_GRANT_RETRY_DELAY
+        return self.needs_login and time.monotonic() - self.grant_rejected_at >= self.rejected_grant_retry_delay()
 
     def is_refused(self, refresh_token: Optional[str]) -> bool:
         """True for a refresh token PSA rejected since the last good answer."""
@@ -281,6 +296,7 @@ class OpenIdCredentialManager(CredentialManager):
         super()._process_token_response(token_response, refresh_token_mandatory)
         # a new login or a successful refresh: the grant is good again
         self.grant_rejected_at = None
+        self.grant_first_rejected_at = None
         self.rejected_refresh_token = None
         self._refused_refresh_tokens.clear()
         self._scheduled_refresh_failures = 0
@@ -360,6 +376,7 @@ class OpenIdCredentialManager(CredentialManager):
                 if self.needs_login:
                     logger.warning("The refresh token is still rejected, waiting for a new login: %s", e)
                 else:
+                    self.grant_first_rejected_at = time.monotonic()
                     logger.error("Can't refresh token, please reconnect from the config web page: %s.%s",
                                  e, rejected_grant_hint(e))
                     # once per refused login: the status requests it stops are counted on their own event
