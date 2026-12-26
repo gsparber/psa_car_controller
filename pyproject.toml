@@ -40,8 +40,8 @@ psa-car-controller = "psa_car_controller.__main__:main"
 prospector = "1.21.0"
 pre-commit = "4.7.0"
 coverage = "7.17.2"
-autopep8 = "2.3.2"
-pylint = "4.2.0"
+autopep8 = "2.4.0"
+pylint = "4.2.1"
 
 [build-system]
 requires = ["poetry-core>=2.0.0"]
