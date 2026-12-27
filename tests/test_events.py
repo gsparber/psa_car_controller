@@ -251,9 +251,10 @@ class TestLogPage(unittest.TestCase):
         self.assertIn("status from PSA", download["content"])
         self.assertNotIn("Connected", download["content"])
         self.assertIn("Connected", self.log.download_log(1, self.log.EVENTS_VIEW, self.log.ALL)["content"])
-        with patch.object(self.log.dcc, "send_file", return_value="file") as send_file:
-            self.assertEqual("file", self.log.download_log(1, self.log.FILE_VIEW, self.log.ALL))
-        send_file.assert_called_once()
+        with patch.object(self.log, "read_log", return_value="the log file"):
+            download = self.log.download_log(1, self.log.FILE_VIEW, self.log.ALL)
+        self.assertEqual("psacc-activity.log", download["filename"])
+        self.assertEqual("the log file", download["content"])
 
     def test_parked_car_is_one_event(self):
         client = get_client(*[get_status("2026-11-06T00:00:00Z", level=66) for _ in range(5)])

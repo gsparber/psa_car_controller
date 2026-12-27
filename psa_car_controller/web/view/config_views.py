@@ -21,6 +21,7 @@ from psa_car_controller.psa.setup.worker_oauth import (WorkerLoginError, WorkerL
 from psa_car_controller.psacc.application.car_controller import PSACarController
 from psa_car_controller.psa.setup.app_decoder import InitialSetup, MissingCustomerIdError
 from psa_car_controller.common.mylogger import LOG_FILE
+from psa_car_controller.common.sensitive_filter import sensitive_filter
 from psa_car_controller.web.app import dash_app
 from psa_car_controller.web.tools import jobs
 from psa_car_controller.web.tools.jobs import DONE, JobBusy, JobFailure, describe_error, scrub
@@ -397,8 +398,8 @@ def _login(app_name, email, password, countrycode, report_step):
         logger.warning("%s; not trying the local browser", scrub(str(e), hidden))
         raise JobFailure(str(e), LoginDetails(LOGIN_REJECTED, auth_url)) from e
     except HeadlessOAuthError as e:
-        debug = {"url": scrub(e.url, hidden), "logs": [scrub(line, hidden) for line in e.logs],
-                 "html": scrub(e.html, hidden), "screenshot": e.screenshot}
+        debug = {"url": _masked(e.url, hidden), "logs": [_masked(line, hidden) for line in e.logs],
+                 "html": _masked(e.html, hidden), "screenshot": e.screenshot}
         raise JobFailure(str(e), LoginDetails(LOGIN_HEADLESS, auth_url, worker_error, debug)) from e
     except Exception as e:  # pylint: disable=broad-except
         logger.warning("Headless OAuth failed (%s), falling back to manual flow", scrub(str(e), hidden))
@@ -406,6 +407,12 @@ def _login(app_name, email, password, countrycode, report_step):
     # Manual fallback
     raise JobFailure("Automatic login failed. Please complete manually:",
                      LoginDetails(LOGIN_MANUAL, auth_url, worker_error))
+
+
+def _masked(text, hidden):
+    """The debug data of a failed login: what the user typed, and the OAuth values and mail address in the URLs."""
+    text = scrub(text, hidden)
+    return sensitive_filter.mask(text) if isinstance(text, str) else text
 
 
 poll_login = register_job_view(LOGIN_PREFIX, LOGIN_JOB, "submit-form", "form_result", render_login, LOGIN_LOST_MESSAGE)

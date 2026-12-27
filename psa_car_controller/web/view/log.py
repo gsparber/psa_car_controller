@@ -12,6 +12,7 @@ from dash.exceptions import PreventUpdate
 
 from psa_car_controller.common.events import CATEGORIES, EVENTS, USER, Event, as_text, record
 from psa_car_controller.common.mylogger import LOG_FILE, is_debug, set_debug
+from psa_car_controller.common.sensitive_filter import sensitive_filter
 from psa_car_controller.web.app import dash_app
 from psa_car_controller.web.view import ui
 
@@ -48,7 +49,8 @@ def read_tail(file_name=LOG_FILE, size=TAIL_BYTES):
         end = f.tell()
         f.seek(max(0, end - size))
         data = f.read()
-    text = data.decode("utf-8", errors="replace")
+    # masked again: lines written before a value was masked, e.g. by an older version
+    text = sensitive_filter.mask(data.decode("utf-8", errors="replace"))
     # drop the first, probably cut, line when reading from the middle of the file
     return text.split("\n", 1)[-1] if end > size else text
 
@@ -199,4 +201,10 @@ def download_log(n_clicks, view, category):
     if view == EVENTS_VIEW:
         entries = EVENTS.entries(None if category in (None, ALL) else [category])
         return dcc.send_string(as_text(entries), filename=f"psacc-events-{datetime.now():%Y-%m-%d-%H%M}.txt")
-    return dcc.send_file(LOG_FILE, filename="psacc-activity.log")
+    return dcc.send_string(read_log(), filename="psacc-activity.log")
+
+
+def read_log(file_name=None):
+    """The whole log file, masked again: it may hold lines written before a value was masked."""
+    with open(file_name or LOG_FILE, "rb") as f:
+        return sensitive_filter.mask(f.read().decode("utf-8", errors="replace"))

@@ -1,3 +1,4 @@
+import base64
 import json
 import logging
 import threading
@@ -457,6 +458,17 @@ class TestLoginJob(LoginJobTestCase):
         self.assertIn("Go to login", text_of(res[RESULT]))
         self.assertNotIn(EMAIL, str(res[RESULT]))
         self.assertNotIn(PASSWORD, str(res[RESULT]))
+
+    def test_debug_information_hides_the_oauth_values(self):
+        state = "st4te-of-the-test-login"
+        mail = base64.b64encode(b"other.person@example.org").decode()
+        url = f"https://login.example/fixChangeMail.php?email={mail}&state={state}"
+        self.headless.side_effect = HeadlessOAuthError("It failed", url, "<p>other.person@example.org</p>",
+                                                       [f"[response] 200 {url}"])
+        _, stored, *_ = self.submit()
+        res = str(self.finish(stored)[RESULT])
+        for value in (state, mail, "other.person@example.org"):
+            self.assertNotIn(value, res)
 
     def test_link_is_made_with_the_prefix_of_the_polling_request(self):
         from psa_car_controller.web.app import dash_app  # pylint: disable=import-outside-toplevel

@@ -11,13 +11,23 @@ VISIBLE_SUFFIX = 4
 # "access_token": "x" / 'refresh_token': 'x' / client_secret=x / password: x / vehicleId=x
 # the quotes can be escaped: a dict turned to str and logged inside a list or a json document
 _KEY_VALUE_RE = re.compile(
-    r"""(?P<key>\\?["']?[\w-]*(?:token|secret|password|vehicle[_-]?id|api[_-]?key|appid)\\?["']?\s*[:=]\s*\\?["']?)"""
-    r"""(?!None\b|null\b)(?P<value>(?:(?!\\["'])[^"'\s,;&})\]])+)""",
-    re.IGNORECASE)
+    r"""(?P<key>\\?["']?[\w-]*(?:token|secret|password|vehicle[_-]?id|api[_-]?key|appid|mail)\\?["']?"""
+    r"""\s*[:=]\s*\\?["']?)"""
+    r"""(?!None\b|null\b)(?P<value>(?:(?!\\["'])[^"'\s,;&})\]])+)""", re.IGNORECASE)
 # an exception of requests holds the url with its query: position (tlm, lat, lon), login (jsonRequest), OTP (sid, code).
+# The debug log of the automatic login has the urls of the browser: the OAuth values (code, state, nonce, PKCE), the
+# Gigya context (context, oidc_context) and the mail address (email of fixChangeMail.php, in base64). They also come
+# url-encoded once or twice inside another value (goto, redirect_uri, gotoparam), or html-escaped (&amp;).
 # The values are url-encoded, the pattern above can't look inside
-_QUERY_PARAM_RE = re.compile(r"""(?P<key>[?&](?:tlm|lat|lon|locations|jsonRequest|sid|code|macid)=)[^&\s'"()]+""",
-                             re.IGNORECASE)
+_QUERY_KEYS = ("tlm|lat|lon|locations|jsonRequest|sid|code|macid|state|nonce|code_challenge|code_verifier|context"
+               "|oidc_context|e?mail|login_hint|id_token_hint")
+_QUERY_SEPARATOR = r"(?:[?&#;]|%3F|%26|%23|%253F|%2526|%2523)"
+_QUERY_EQUALS = r"(?:=|%3D|%253D)"
+_QUERY_PARAM_RE = re.compile(
+    rf"""(?P<key>{_QUERY_SEPARATOR}(?:{_QUERY_KEYS}){_QUERY_EQUALS})"""
+    r"""(?:(?!%26|%2526|%23|%2523)[^&#\s'"()<>])+""",
+    re.IGNORECASE)
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}")
 _VIN_KEY_RE = re.compile(r"""\\?["']vin\\?["']\s*:""", re.IGNORECASE)
 _ID_KEY_RE = re.compile(r"""(?P<key>\\?["']id\\?["']\s*:\s*\\?["'])(?P<value>(?:(?!\\["'])[^"'])+)""", re.IGNORECASE)
 _BEARER_RE = re.compile(r"(?P<key>Bearer\s+)(?P<value>[\w\-.~+/]+=*)", re.IGNORECASE)
@@ -114,6 +124,7 @@ class SensitiveDataFilter(logging.Filter):
                 text = text.replace(secret, mask_value(secret))
         text = _KEY_VALUE_RE.sub(lambda m: m.group("key") + MASK, text)
         text = _QUERY_PARAM_RE.sub(lambda m: m.group("key") + MASK, text)
+        text = _EMAIL_RE.sub(MASK, text)
         text = _mask_vehicle_ids(text)
         text = _BEARER_RE.sub(lambda m: m.group("key") + MASK, text)
         text = _VIN_RE.sub(lambda m: mask_value(m.group(0)), text)
