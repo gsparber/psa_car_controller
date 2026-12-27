@@ -8,6 +8,7 @@ import re
 import string
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Callable, Tuple
 
 from http import HTTPStatus
@@ -186,6 +187,13 @@ class OpenIdCredentialManager(CredentialManager):
         # reads the refresh token in config.json, set by the client once the file is its own: another tool or a new
         # config may have put a working one there, which this instance would never read again on its own
         self.stored_refresh_token: Optional[Callable[[], Optional[str]]] = None
+        # what the login server of PSA did on the requests of this instance, for the status page (UTC, None since
+        # the start): its last answer that wasn't a server error, the last failure ("HTTP 503" or "network") and
+        # when, kept after it is back, and since when it fails, None while it answers
+        self.login_server_answered_at: Optional[datetime] = None
+        self.login_server_error: Optional[str] = None
+        self.login_server_error_at: Optional[datetime] = None
+        self.login_server_down_since: Optional[datetime] = None
         # one refresh at a time: the refresh thread, the remote client and web requests all
         # refresh on a 401, and each extra refresh burns the rate limit (6 per 30 min)
         self._refresh_lock = threading.RLock()
@@ -288,6 +296,19 @@ class OpenIdCredentialManager(CredentialManager):
         """The HTTP status if the last refresh failed because the login server of PSA is down (5xx)."""
         return server_unavailable_status(self.last_refresh_error)
 
+    def note_login_server(self, error: Optional[Exception] = None):
+        """Record how the login server answered: an answer (also a refused token) or a failure, 5xx or network."""
+        now = datetime.now(timezone.utc)
+        status = server_unavailable_status(error)
+        if status is None and not isinstance(error, RequestException):
+            self.login_server_answered_at = now
+            self.login_server_down_since = None
+            return
+        self.login_server_error = f"HTTP {status}" if status else "network"
+        self.login_server_error_at = now
+        if self.login_server_down_since is None:
+            self.login_server_down_since = now
+
     def refresh_failure_is_temporary(self) -> bool:
         """True if having no usable access token can be fixed by trying again, without a new login."""
         if self.needs_login:
@@ -307,6 +328,7 @@ class OpenIdCredentialManager(CredentialManager):
             # the library would store None: an answer without a new one leaves the old one valid
             token_response = {**token_response, "refresh_token": self.refresh_token}
         super()._process_token_response(token_response, refresh_token_mandatory)
+        self.note_login_server()
         # a new login or a successful refresh: the grant is good again
         self.grant_rejected_at = None
         self.grant_first_rejected_at = None
@@ -378,6 +400,7 @@ class OpenIdCredentialManager(CredentialManager):
                 return True
             except OAuthError as e:
                 self.last_refresh_error = e
+                self.note_login_server(e)
                 if not _needs_new_login(e):
                     if status := server_unavailable_status(e):
                         # its error page says nothing about the token
@@ -408,6 +431,7 @@ class OpenIdCredentialManager(CredentialManager):
             except RequestException as e:
                 # the server is unreachable, the token itself might still be fine
                 self.last_refresh_error = e
+                self.note_login_server(e)
                 if attempt < max_attempts:
                     delay = 2 ** attempt
                     logger.warning("Can't reach the PSA server to refresh the token: %s - retrying in %ss "

@@ -232,6 +232,18 @@ def list_row(label, right=None, icon=None, color="blue", sub=None, href=None, ro
     return html.Div(children, className=class_name, **extra)
 
 
+STATUS_ICON = {"ok": "bi-check-circle-fill", "warn": "bi-pause-circle-fill", "error": "bi-exclamation-circle-fill",
+               "off": "bi-dash-circle", "unknown": "bi-question-circle"}
+
+
+def status_badge(value, level):
+    """A state as a pill: its symbol and its text say it, the colour only repeats them. level: "ok" (green), "warn"
+    (orange, a passing problem that heals itself), "error" (red), "off" (grey) or "unknown" (grey, not known yet)."""
+    level = level if level in STATUS_ICON else "unknown"
+    return html.Span([html.I(className=f"bi {STATUS_ICON[level]} me-1", **{"aria-hidden": "true"}), value],
+                     className=f"badge rounded-pill status-badge status-{level}")
+
+
 def list_group(rows, class_name=None):
     """Rows on one card with hairline separators (the grouped look of the settings)."""
     return html.Div([row for row in rows if row is not None],

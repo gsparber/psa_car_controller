@@ -110,7 +110,7 @@ class TestSidebar(unittest.TestCase):
 
     def test_tabs_with_their_pages_under_them(self):
         labels = [link.children[1].children for link in self.links(self.nav())]
-        self.assertEqual(["Car", "Insights", "Stats", "Activity", "Settings"], labels)
+        self.assertEqual(["Car", "Insights", "Stats", "Activity", "Status", "Settings"], labels)
         self.assertEqual(["side-nav-link sub"],
                          [link.className for link in self.links(self.nav()) if "sub" in link.className])
 

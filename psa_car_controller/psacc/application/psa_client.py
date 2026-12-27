@@ -68,10 +68,17 @@ class StatusRequests:
     last_success: Optional[datetime] = None
     # "http_<status>", "network" or "authentication", None after a success
     last_error: Optional[str] = None
+    # the first failure after the last success, None while it succeeds
+    failing_since: Optional[datetime] = None
     # since the start, for /metrics: answers of PSA by result ("success" or a last_error), and reads that didn't ask
     # PSA ("cache_hit", "cache_miss", "rate_limited")
     requests: Counter = field(default_factory=Counter)
     reads: Counter = field(default_factory=Counter)
+
+    def failed(self, error: str):
+        self.last_error = error
+        if self.failing_since is None:
+            self.failing_since = datetime.now(timezone.utc)
 
 
 def retry_after_seconds(ex: ApiException) -> Optional[int]:
@@ -254,7 +261,7 @@ class PSAClient:
                 try:
                     res = self.api().get_vehicle_status(car.vehicle_id)
                 except ApiException as ex:
-                    requests.last_error = f"http_{ex.status}"
+                    requests.failed(f"http_{ex.status}")
                     requests.requests[requests.last_error] += 1
                     if ex.status == TOO_MANY_REQUESTS:
                         # asking again makes it worse, the refresh loop waits longer instead
@@ -279,7 +286,7 @@ class PSAClient:
                         continue
                     break
                 except HTTPError as ex:
-                    requests.last_error = "network"
+                    requests.failed("network")
                     requests.requests["network"] += 1
                     logger.error("get_vehicle_info: %s", ex, exc_info_debug=True)
                     events.record(events.API, "Status request failed: %s", type(ex).__name__, vin=car.vin,
@@ -293,6 +300,7 @@ class PSAClient:
                     self._rate_limit_hits = 0
                     requests.last_success = datetime.now(timezone.utc)
                     requests.last_error = None
+                    requests.failing_since = None
                     self._set_status(car, res)
                     # the same status again (a parked car) is counted on the last event, not listed every refresh
                     events.record(events.API, "Status: %s", status_summary(car.status), vin=car.vin,
@@ -308,7 +316,7 @@ class PSAClient:
         return car.status
 
     def _status_without_login(self, car: Car, requests: StatusRequests):
-        requests.last_error = "authentication"
+        requests.failed("authentication")
         requests.requests["authentication"] += 1
         events.record(events.API, "Status not asked for: no valid login", vin=car.vin, level=logging.WARNING,
                       same_as=("no login",))

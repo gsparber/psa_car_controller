@@ -215,7 +215,8 @@ class TestHomeLoginNotice(unittest.TestCase):
             self.assertIn("HTTP 503", text(notice))
             self.assertNotIn("Login refused", text(notice))
             self.assertNotIn("log in", text(notice).lower())
-            self.assertIsNone(self.find(notice, "alert-link"))
+            # the only link leads to the status page, not to a login on the same server
+            self.assertTrue(self.find(notice, "alert-link").href.endswith("/status"))
 
     def test_shown_without_a_status_too(self):
         car = get_car()

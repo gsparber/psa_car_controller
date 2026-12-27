@@ -36,6 +36,7 @@ from psa_car_controller.web.view.insights import get_insights_layout, set_trips_
 from psa_car_controller.web.view.settings import HA_PATH, get_home_assistant_layout, get_settings_layout
 from psa_car_controller.web.view.log import get_log_layout
 from psa_car_controller.web.view.activity import PATH as ACTIVITY_PATH, get_activity_layout
+from psa_car_controller.web.view.status import PATH as STATUS_PATH, get_status_layout
 from psa_car_controller.web.view.car_access import action_button, command_status, pending_store, read, remote_ready, \
     watch_only
 from psa_car_controller.web.view import status_text, ui
@@ -73,7 +74,7 @@ NAV_ITEMS = [("/", "bi-car-front-fill", "Car"),
 DESKTOP_NAV_ITEMS = NAV_ITEMS[:2] + [("/v1/stats", "bi-table", "Stats")] + NAV_ITEMS[2:]
 # Pages without their own tab highlight the closest one
 NAV_PARENT = {"/v1/stats": "/insights", "/log": "/config", "/v1/config": "/config", "/control": "/",
-              "/charge": "/", "/climate": "/", HA_PATH: "/config", ACTIVITY_PATH: "/config"}
+              "/charge": "/", "/climate": "/", HA_PATH: "/config", ACTIVITY_PATH: "/config", STATUS_PATH: "/config"}
 
 
 def add_header(el, pathname="/"):
@@ -107,6 +108,7 @@ SIDE_ITEMS = [("/", "bi-car-front-fill", "blue", "Car", None),
               ("/insights", "bi-bar-chart-line-fill", "orange", "Insights", None),
               ("/v1/stats", "bi-table", "orange", "Stats", "/insights"),
               (ACTIVITY_PATH, "bi-clock-history", "indigo", "Activity", None),
+              (STATUS_PATH, "bi-heart-pulse-fill", "red", "Status", None),
               ("/config", "bi-gear-fill", "gray", "Settings", None)]
 
 
@@ -165,7 +167,8 @@ def side_nav(pathname, version, github_url):
 def _pages():
     """The pages that need nothing from the address but their path."""
     return {"/config": get_settings_layout, HA_PATH: get_home_assistant_layout, "/v1/config": config_layout,
-            "/log": get_log_layout, ACTIVITY_PATH: get_activity_layout, "/control": lambda: get_control_tabs(APP),
+            "/log": get_log_layout, ACTIVITY_PATH: get_activity_layout, STATUS_PATH: get_status_layout,
+            "/control": lambda: get_control_tabs(APP),
             "/v1/stats": serve_layout, "/charge": get_car_layout, "/climate": get_car_layout,
             "/insights": get_insights_layout}
 
@@ -182,7 +185,8 @@ def display_page(pathname, search):
     pathname = {"/stats": "/v1/stats", "/config_login": "/config", "/config_otp": "/config"}.get(pathname, pathname)
     if pathname == "/config_connect":
         page = get_oauth_config_layout(query_params["url"][0]) if "url" in query_params else oauth_link_missing()
-    elif not APP.is_good and pathname not in ("/v1/config", "/log"):
+    # the status page tells why it isn't good
+    elif not APP.is_good and pathname not in ("/v1/config", "/log", STATUS_PATH):
         pathname = "/config"
         page = get_settings_layout()
     elif pathname in _pages():

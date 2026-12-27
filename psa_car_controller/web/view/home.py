@@ -15,7 +15,7 @@ from psa_car_controller.psacc.model.car_status import status_age_seconds, status
 from psa_car_controller.psacc.repository.db import Database
 from psa_car_controller.web import units
 from psa_car_controller.web.app import dash_app
-from psa_car_controller.web.view import status_text, ui
+from psa_car_controller.web.view import status_data, status_text, ui
 from psa_car_controller.web.view.car_access import PENDING_STORE, action_button, app, auto_stop_busy, \
     auto_stop_state, car_select, charge_start_of, forecast_of, get_car, is_charging, is_pending, is_preconditioning, \
     maintenance, read, remote_hint, remote_off_badge, remote_off_hidden, remote_ready, watch_only
@@ -255,7 +255,8 @@ def _report_lines(car: Car):
     age = status_age_seconds(car.status)
     privacy = status_text.privacy_text(read(lambda: car.status.privacy.state))
     return [
-        html.Div([html.I(className="bi bi-exclamation-triangle-fill me-1"), status_text.outdated_text(age)],
+        html.Div([html.I(className="bi bi-exclamation-triangle-fill me-1", **{"aria-hidden": "true"}),
+                  status_text.outdated_text(age), " · ", _status_link("Why?")],
                  className="status-outdated small") if car.status_outdated else None,
         html.Div([html.I(className="bi bi-incognito me-1"), privacy],
                  className="text-body-secondary small privacy-line") if privacy else None,
@@ -365,19 +366,23 @@ def sheet_rows(car: Car):
     ], class_name="sheet-rows")
 
 
+def _status_link(text="Status"):
+    return dcc.Link(text, href=dash_app.get_relative_path(status_data.STATUS_PATH), className="alert-link")
+
+
 def login_notice():
     """PSA refused the login: nothing new comes before a new one, which only the settings page can start.
     Or its login server is down: that says nothing about the login, and passes on its own."""
     manager = read(lambda: app().myp.manager)
-    status = getattr(manager, "login_server_unavailable", lambda: None)()
-    if isinstance(status, int) and status:
+    state = status_data.login_state(manager)
+    if state == status_data.LOGIN_SERVER_DOWN:
         return dbc.Alert([html.I(className="bi bi-cloud-slash-fill me-2", **{"aria-hidden": "true"}),
                           html.Strong("PSA can't be reached. "),
-                          f"Its login server answers with an error (HTTP {status}), so the car can't be read for "
-                          "now. This is on the side of PSA, nothing to do here: it's tried again on its own. The "
-                          "data below is the last one received."],
+                          f"Its login server answers with an error (HTTP {manager.login_server_unavailable()}), so "
+                          "the car can't be read for now. This is on the side of PSA, nothing to do here: it's tried "
+                          "again on its own. The data below is the last one received. ", _status_link()],
                          color="warning", className="login-notice")
-    if not read(lambda: app().myp.manager.needs_login, False):
+    if state != status_data.LOGIN_REFUSED:
         return None
     return dbc.Alert([html.I(className="bi bi-exclamation-octagon-fill me-2", **{"aria-hidden": "true"}),
                       html.Strong("Login refused by PSA. "),

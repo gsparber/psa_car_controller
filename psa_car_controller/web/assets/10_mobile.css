@@ -810,6 +810,25 @@ a.car-map-pin:focus-visible {
   background: var(--bs-secondary-bg);
 }
 
+/* not known yet, e.g. after a restart before the first answer: grey like off, the symbol and text tell them apart */
+.status-unknown {
+  color: var(--bs-secondary-color);
+  background: var(--bs-secondary-bg);
+  font-style: italic;
+}
+
+/* Status page: the sentence on top, then the rows, each with its state next to the title */
+.status-summary {
+  font-size: 1.05rem;
+}
+
+.status-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 0.25rem;
+}
+
 /* a card folded under its summary row, a chevron instead of the triangle */
 .fold > .fold-summary {
   list-style: none;

@@ -106,15 +106,9 @@ def current_state():
     return [account, remote, error]
 
 
-STATUS_ICON = {"ok": "bi-check-circle-fill", "warn": "bi-pause-circle-fill", "error": "bi-exclamation-circle-fill",
-               "off": "bi-dash-circle"}
-
-
 def _status_badge(value, ok):
     """ok: True (green), False (red), "warn" (orange, a temporary problem that heals itself) or "off" (grey)."""
-    level = ok if ok in ("warn", "off") else "ok" if ok else "error"
-    return html.Span([html.I(className=f"bi {STATUS_ICON[level]} me-1"), value],
-                     className=f"badge rounded-pill status-badge status-{level}")
+    return ui.status_badge(value, ok if ok in ("warn", "off") else "ok" if ok else "error")
 
 
 ROW_COLORS = {"bi-person-circle": "blue", "bi-broadcast": "green"}
@@ -387,6 +381,7 @@ def _home_assistant():
 
 
 ACTIVITY_PATH = "/activity"
+STATUS_PATH = "/status"
 
 
 def _last_event_text(entries):
@@ -407,6 +402,8 @@ def _activity():
     return html.Div(ui.list_group([
         ui.list_row("Activity", ui.badge_count(problems, label), icon="bi-clock-history", color="indigo",
                     sub=_last_event_text(entries), href=dash_app.get_relative_path(ACTIVITY_PATH)),
+        ui.list_row("Status", icon="bi-heart-pulse-fill", color="red", sub="Whether psacc works and PSA answers",
+                    href=dash_app.get_relative_path(STATUS_PATH)),
     ]), className="page-section")
 
 

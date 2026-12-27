@@ -54,6 +54,8 @@ def _vehicle_supply(psacc, car, now: datetime) -> dict:
         "data_age_seconds": status_age_seconds(car.status, now) if car.status is not None else None,
         "consecutive_failures": car.status_failures,
         "last_error": requests.last_error,
+        # the first failure after the last success, None while the requests succeed
+        "status_failing_since": _iso(getattr(requests, "failing_since", None)),
         "status_outdated": car.status_outdated,
     }
 
@@ -118,3 +120,12 @@ def get_health(remote_client: Optional[RemoteClient], remote_control: bool,
     }
     status = 503 if remote_client.mqtt_auth_failures >= max_auth_failures else 200
     return body, status
+
+
+def controller_health(controller) -> Tuple[dict, int]:
+    """/health of a running PSACarController, also read by the status page: from what it already knows."""
+    # myp is not set yet when the app waits for its first configuration (--web-conf)
+    myp = getattr(controller, "myp", None)
+    return get_health(myp.remote_client if myp else None, controller.remote_control, get_max_mqtt_auth_failures(),
+                      myp.is_authenticated() if myp else False, myp.auth_problem() if myp else AUTH_LOGIN_REQUIRED,
+                      psacc=myp)
