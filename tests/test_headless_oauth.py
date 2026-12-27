@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, patch
 from psa_car_controller.psa.setup import headless_oauth
 from psa_car_controller.psa.setup.headless_oauth import (AUTHORIZE_SELECTORS, EMAIL_SELECTOR, LOGIN_TIMEOUT_S,
                                                          SESSION_EXPIRED_MESSAGE, FormException, HeadlessOAuthError,
-                                                         OAuthFlowError, OAuthTimeout, get_code, parse_op_error)
+                                                         LoginServerUnavailable, OAuthFlowError, OAuthTimeout,
+                                                         get_code, parse_op_error, server_error)
 
 ERROR_PAGE = "https://idpcvs.opel.com/am/OPErrorPage.php"
 SCHEME = "mymop"
@@ -114,6 +115,14 @@ class TestGetCode(unittest.TestCase):
             with self.assertRaisesRegex(FormException, "Invalid login or password"):
                 get_code(page, SCHEME, "a@b.c", "pw", time.time() + 3600)
 
+    def test_server_error_of_a_page_ends_at_once(self):
+        errors = [(502, "https://idpcvs.opel.com/am/UI/Login")]
+        with self.assertRaises(LoginServerUnavailable) as raised, patch("time.sleep") as sleep:
+            get_code(FakePage(), SCHEME, "a@b.c", "pw", time.time() + 3600, server_errors=errors)
+        sleep.assert_not_called()
+        self.assertIn("HTTP 502", str(raised.exception))
+        self.assertIn("idpcvs.opel.com", str(raised.exception))
+
     def test_timeout_names_the_limit(self):
         with self.assertRaisesRegex(OAuthTimeout, f"within {LOGIN_TIMEOUT_S}s"):
             get_code(FakePage(), SCHEME, "a@b.c", "pw", time.time() - 1)
@@ -148,6 +157,39 @@ class TestRunHeadlessOauth(unittest.TestCase):
         page.content.return_value = "<html/>"
         with self.assertRaisesRegex(HeadlessOAuthError, "Access denied"):
             self.run_flow(page)
+
+    def outage_page(self, status=503):
+        page = MagicMock()
+        page.goto.return_value = SimpleNamespace(
+            status=status, url="https://idpcvs.opel.com/am/oauth2/authorize?client_id=x&state=secret-state")
+        return page
+
+    def test_server_error_of_the_authorize_page_ends_at_once(self):
+        get_code_mock = MagicMock(return_value="the-code")
+        with self.assertRaises(LoginServerUnavailable) as raised:
+            self.run_flow(self.outage_page(), get_code_mock)
+        get_code_mock.assert_not_called()
+        message = str(raised.exception)
+        self.assertIn("PSA can't be reached", message)
+        self.assertIn("HTTP 503", message)
+        self.assertIn("try again later", message)
+        self.assertNotIn("secret-state", message)
+        self.assertNotIn("never appeared", message)
+
+    def test_a_later_attempt_works_normally(self):
+        with self.assertRaises(LoginServerUnavailable):
+            self.run_flow(self.outage_page(), MagicMock())
+        self.assertEqual("the-code", self.run_flow(self.outage_page(200), MagicMock(return_value="the-code")))
+
+    def test_server_errors_of_images_or_frames_dont_count(self):
+        def response(status, navigation=True, parent=None):
+            request = SimpleNamespace(is_navigation_request=lambda: navigation)
+            return SimpleNamespace(status=status, request=request, frame=SimpleNamespace(parent_frame=parent))
+        self.assertTrue(server_error(response(503)))
+        self.assertFalse(server_error(response(404)))
+        self.assertFalse(server_error(response(503, navigation=False)))
+        self.assertFalse(server_error(response(503, parent=object())))
+        self.assertFalse(server_error(object()))
 
     def test_whole_flow_gets_the_full_budget(self):
         get_code_mock = MagicMock(return_value="the-code")

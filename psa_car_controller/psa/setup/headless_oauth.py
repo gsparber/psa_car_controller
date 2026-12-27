@@ -96,6 +96,26 @@ class OAuthFlowError(RuntimeError):
     """Raised when Stellantis ended the flow on its error page."""
 
 
+class LoginServerUnavailable(Exception):
+    """The login server answered a page of the login with a server error (5xx): an outage on the side of PSA,
+    waiting for the form or logging in by hand can't help. Nothing is kept, the next login starts afresh."""
+
+    def __init__(self, status: int, url: str):
+        self.status = status
+        self.host = urlparse(url).hostname or "the login server"
+        super().__init__(f"PSA can't be reached: its login server {self.host} answers with an error (HTTP {status}). "
+                         "This is on the side of PSA, not of your settings. Please try again later.")
+
+
+def server_error(response) -> bool:
+    """A page of the login (not an image or a script of it) the server failed to answer."""
+    try:
+        return (response.status >= 500 and response.request.is_navigation_request()
+                and response.frame.parent_frame is None)
+    except Exception:  # pylint: disable=broad-except
+        return False
+
+
 def _fill_credentials(page: Page, email, password):
     """Fill the login form. Assumes the form is already visible."""
     logger.info("Filling credentials")
@@ -149,7 +169,8 @@ def parse_op_error(url: str):
     return "Stellantis reported an unknown error"
 
 
-def get_code(page: Page, scheme: str, email: str, password: str, deadline: float) -> str:
+def get_code(page: Page, scheme: str, email: str, password: str,  # pylint: disable=R0913,R0917
+             deadline: float, server_errors=()) -> str:
     """Wait until deadline for the OAuth code, handling login and consent pages as they appear.
 
     The Stellantis OAuth flow is driven by the Gigya JS SDK, which initializes
@@ -159,7 +180,8 @@ def get_code(page: Page, scheme: str, email: str, password: str, deadline: float
     rendered. Instead, this loop polls for one of four outcomes:
     the login form (fill it and submit), a consent button (click it), the
     OAuth code in a redirected URL (return it), or an error shown by the login
-    form or the Stellantis error page (raise it).
+    form or the Stellantis error page (raise it). A page of the login the server failed to answer
+    (`server_errors`, (status, url) filled by the response listener) ends it at once.
     """
     code = [None]
     flow_error = [None]
@@ -180,6 +202,8 @@ def get_code(page: Page, scheme: str, email: str, password: str, deadline: float
             return code[0]
         if flow_error[0]:
             raise OAuthFlowError(flow_error[0])
+        if server_errors:
+            raise LoginServerUnavailable(*server_errors[0])
         if credentials_filled:
             _check_for_error_if_readable(page)
 
@@ -232,6 +256,7 @@ def _run_headless_oauth(auth_url: str, email: str, password: str,  # pylint: dis
                         scheme: str) -> str:
     """Run the Playwright sync flow. Must not be called inside a running event loop."""
     console_logs = []
+    server_errors = []
 
     def on_console(msg):
         console_logs.append(f"[{msg.type}] {msg.text}")
@@ -243,6 +268,8 @@ def _run_headless_oauth(auth_url: str, email: str, password: str,  # pylint: dis
     def on_response(response):
         logger.debug("Response: %s %s", response.status, response.url)
         console_logs.append(f"[response] {response.status} {response.url}")
+        if server_error(response):
+            server_errors.append((response.status, response.url))
 
     if not playwright_sync:
         raise PlaywrightNotInstalled("Playwright is not installed, run 'pip install playwright'")
@@ -263,8 +290,11 @@ def _run_headless_oauth(auth_url: str, email: str, password: str,  # pylint: dis
             page.on("response", on_response)
             page.on("popup", on_popup)
             deadline = time.time() + LOGIN_TIMEOUT_S
-            page.goto(auth_url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
-            return get_code(page, scheme, email, password, deadline)
+            # the first page already: in an outage the authorize page answers 503 and the form never comes
+            response = page.goto(auth_url, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
+            if isinstance(getattr(response, "status", None), int) and response.status >= 500:
+                raise LoginServerUnavailable(response.status, response.url)
+            return get_code(page, scheme, email, password, deadline, server_errors=server_errors)
         except (playwright_sync.TimeoutError, RuntimeError, FormException) as e:
             logger.warning("Automatic login failed: %s", e)
             logger.debug("Headless OAuth traceback", exc_info=e)

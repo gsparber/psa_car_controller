@@ -79,6 +79,15 @@ def refresh_can_recover(error: Optional[Exception]) -> bool:
     return isinstance(error, RequestException)
 
 
+def server_unavailable_status(error: Optional[Exception]) -> Optional[int]:
+    """The HTTP status when the login server of PSA failed to answer (5xx): an outage, not a refused login."""
+    if isinstance(error, OAuthError):
+        status = int(error.status_code)
+        if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+            return status
+    return None
+
+
 def refresh_retry_delay(failures: int) -> float:
     """Delay before the next attempt after `failures` failed scheduled refreshes in a row."""
     delay = REFRESH_RETRY_DELAYS[min(max(failures, 1), len(REFRESH_RETRY_DELAYS)) - 1]
@@ -275,6 +284,10 @@ class OpenIdCredentialManager(CredentialManager):
         config.json, with the refused one only after the retry delay."""
         return self.take_stored_refresh_token() or self.rejected_grant_retry_due()
 
+    def login_server_unavailable(self) -> Optional[int]:
+        """The HTTP status if the last refresh failed because the login server of PSA is down (5xx)."""
+        return server_unavailable_status(self.last_refresh_error)
+
     def refresh_failure_is_temporary(self) -> bool:
         """True if having no usable access token can be fixed by trying again, without a new login."""
         if self.needs_login:
@@ -366,8 +379,13 @@ class OpenIdCredentialManager(CredentialManager):
             except OAuthError as e:
                 self.last_refresh_error = e
                 if not _needs_new_login(e):
-                    logger.error("PSA refused to refresh the token, keeping it and trying again later: %s. "
-                                 "If this doesn't stop, log in again from the config web page.", e)
+                    if status := server_unavailable_status(e):
+                        # its error page says nothing about the token
+                        logger.error("The login server of PSA isn't reachable (HTTP %d), keeping the token and "
+                                     "trying again later", status)
+                    else:
+                        logger.error("PSA refused to refresh the token, keeping it and trying again later: %s. "
+                                     "If this doesn't stop, log in again from the config web page.", e)
                     if self.needs_login:
                         # a rejected token stays rejected, and its retry waits for the next delay
                         self.grant_rejected_at = time.monotonic()

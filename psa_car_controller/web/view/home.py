@@ -366,7 +366,17 @@ def sheet_rows(car: Car):
 
 
 def login_notice():
-    """PSA refused the login: nothing new comes before a new one, which only the settings page can start."""
+    """PSA refused the login: nothing new comes before a new one, which only the settings page can start.
+    Or its login server is down: that says nothing about the login, and passes on its own."""
+    manager = read(lambda: app().myp.manager)
+    status = getattr(manager, "login_server_unavailable", lambda: None)()
+    if isinstance(status, int) and status:
+        return dbc.Alert([html.I(className="bi bi-cloud-slash-fill me-2", **{"aria-hidden": "true"}),
+                          html.Strong("PSA can't be reached. "),
+                          f"Its login server answers with an error (HTTP {status}), so the car can't be read for "
+                          "now. This is on the side of PSA, nothing to do here: it's tried again on its own. The "
+                          "data below is the last one received."],
+                         color="warning", className="login-notice")
     if not read(lambda: app().myp.manager.needs_login, False):
         return None
     return dbc.Alert([html.I(className="bi bi-exclamation-octagon-fill me-2", **{"aria-hidden": "true"}),

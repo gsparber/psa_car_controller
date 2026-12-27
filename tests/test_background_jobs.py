@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 from dash import dcc, no_update
 
 from psa_car_controller.psa.otp.otp import ActivationException
-from psa_car_controller.psa.setup.headless_oauth import HeadlessOAuthError
+from psa_car_controller.psa.setup.headless_oauth import HeadlessOAuthError, LoginServerUnavailable
 from psa_car_controller.web.tools.jobs import DONE, FAILED, RUNNING, JobBusy, JobFailure, JobRegistry, describe_error
 from tests.test_worker_oauth import text_of
 from tests.utils import get_web_view, isolate_jobs, wait_for_job
@@ -458,6 +458,15 @@ class TestLoginJob(LoginJobTestCase):
         self.assertIn("Go to login", text_of(res[RESULT]))
         self.assertNotIn(EMAIL, str(res[RESULT]))
         self.assertNotIn(PASSWORD, str(res[RESULT]))
+
+    def test_login_server_down_says_to_try_later(self):
+        self.headless.side_effect = LoginServerUnavailable(503, "https://idp.example/am/oauth2/authorize?state=x")
+        _, stored, *_ = self.submit()
+        res = text_of(self.finish(stored)[RESULT])
+        self.assertIn("PSA can't be reached", res)
+        self.assertIn("try again later", res)
+        self.assertNotIn("Go to login", res)
+        self.assertNotIn("never appeared", res)
 
     def test_debug_information_hides_the_oauth_values(self):
         state = "st4te-of-the-test-login"

@@ -15,7 +15,8 @@ from psa_car_controller.psa.RemoteClient import SmsRequestException
 from psa_car_controller.psa.setup.apk_parser import UnknownCountryError
 from psa_car_controller.psa.setup.countries import BRAND_COUNTRIES, countries_of_brand, normalize_country_code
 from psa_car_controller.psa.setup import headless_oauth
-from psa_car_controller.psa.setup.headless_oauth import HeadlessOAuthError, get_oauth_code_headless
+from psa_car_controller.psa.setup.headless_oauth import HeadlessOAuthError, LoginServerUnavailable, \
+    get_oauth_code_headless
 from psa_car_controller.psa.setup.worker_oauth import (WorkerLoginError, WorkerLoginRejected,
                                                        get_oauth_code_from_worker, is_insecure_worker_url, worker_host)
 from psa_car_controller.psacc.application.car_controller import PSACarController
@@ -397,6 +398,10 @@ def _login(app_name, email, password, countrycode, report_step):
     except WorkerLoginRejected as e:
         logger.warning("%s; not trying the local browser", scrub(str(e), hidden))
         raise JobFailure(str(e), LoginDetails(LOGIN_REJECTED, auth_url)) from e
+    except LoginServerUnavailable as e:
+        # the manual link leads to the same server: it waits for a later attempt
+        logger.warning("Automatic login stopped: the login server %s answers with HTTP %d", e.host, e.status)
+        raise JobFailure(str(e)) from e
     except HeadlessOAuthError as e:
         debug = {"url": _masked(e.url, hidden), "logs": [_masked(line, hidden) for line in e.logs],
                  "html": _masked(e.html, hidden), "screenshot": e.screenshot}

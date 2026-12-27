@@ -134,6 +134,29 @@ class TestRefusedLoginIsOneError(unittest.TestCase):
             refresh(manager)
         self.assertEqual([], self.errors())
 
+    def test_an_outage_is_told_apart_and_passes(self):
+        manager = get_manager()
+        manager.refresh_token = "kept"
+        outage = OAuthError(HTTPStatus.SERVICE_UNAVAILABLE, "unknown_error", "<html>error page</html>")
+        with patch.object(manager, "_refresh_token", side_effect=outage), \
+                self.assertLogs("psa_car_controller.psa.oauth", "ERROR") as logs:
+            refresh(manager)
+        self.assertEqual(503, manager.login_server_unavailable())
+        self.assertFalse(manager.needs_login)
+        self.assertIn("isn't reachable (HTTP 503)", logs.output[0])
+        self.assertNotIn("error page", logs.output[0])
+        with patch.object(manager, "_refresh_token"):
+            manager._refresh_retry_at = 0  # pylint: disable=protected-access
+            refresh(manager)
+        self.assertIsNone(manager.login_server_unavailable())
+
+    def test_a_refused_login_is_no_outage(self):
+        manager = get_manager()
+        manager.refresh_token = "secret-refresh-token"
+        with patch.object(manager, "_refresh_token", side_effect=invalid_grant()):
+            refresh(manager)
+        self.assertIsNone(manager.login_server_unavailable())
+
 
 class TestHomeLoginNotice(unittest.TestCase):
 
@@ -143,9 +166,10 @@ class TestHomeLoginNotice(unittest.TestCase):
         from psa_car_controller.web.view import home  # pylint: disable=import-outside-toplevel
         cls.home = home
 
-    def render(self, needs_login, car=None):
+    def render(self, needs_login, car=None, server_status=None):
         myp = MagicMock()
         myp.manager.needs_login = needs_login
+        myp.manager.login_server_unavailable.return_value = server_status
         car = car or get_car(datetime.now(timezone.utc) - timedelta(days=2))
         controller = MagicMock(myp=myp, remote_control=True)
         with patch.object(self.home, "app", return_value=controller), \
@@ -183,6 +207,15 @@ class TestHomeLoginNotice(unittest.TestCase):
 
     def test_a_working_login_shows_none(self):
         self.assertIsNone(self.find(self.render(False), "login-notice"))
+
+    def test_a_server_down_shows_its_own_notice_without_asking_to_log_in(self):
+        for needs_login in (False, True):
+            notice = self.find(self.render(needs_login, server_status=503), "login-notice")
+            self.assertIn("PSA can't be reached", text(notice))
+            self.assertIn("HTTP 503", text(notice))
+            self.assertNotIn("Login refused", text(notice))
+            self.assertNotIn("log in", text(notice).lower())
+            self.assertIsNone(self.find(notice, "alert-link"))
 
     def test_shown_without_a_status_too(self):
         car = get_car()
