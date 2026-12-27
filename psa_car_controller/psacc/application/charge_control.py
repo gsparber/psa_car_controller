@@ -546,13 +546,17 @@ class ChargeControl:
         except BaseException:
             logger.exception("Charge control:")
 
+    def auto_stop_on(self) -> bool:
+        """Whether the automatic stop is set: a level under 100 % or a stop hour."""
+        return not (self.percentage_threshold >= 100 and self._next_stop_hour is None)
+
     def _warn_if_no_login(self):
         """A charge to control while PSA refused the login: neither a wake-up nor a stop can be sent. Said once, as
         a warning, until the login works again."""
         if self.psacc.remote_client.login_missing() is not True:
             self._no_login_warned = False
             return
-        if self._no_login_warned or (self.percentage_threshold >= 100 and self._next_stop_hour is None):
+        if self._no_login_warned or not self.auto_stop_on():
             return
         self._no_login_warned = True
         logger.warning("The automatic stop of %s can't work: there is no valid login", self.vin)

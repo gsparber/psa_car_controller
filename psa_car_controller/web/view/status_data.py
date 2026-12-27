@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from psa_car_controller.common.build_version import version_info
+from psa_car_controller.psa.RemoteClient import MQTT_TOKEN_TTL
 from psa_car_controller.psacc.application.health import controller_health
 from psa_car_controller.psacc.model.car_status import status_updated_at
 from psa_car_controller.web.view import settings, status_text
@@ -124,7 +125,7 @@ def _login_row(myp, state: str, now: datetime) -> Row:
     if state == LOGIN_REFUSED or (state == LOGIN_SERVER_DOWN and manager.needs_login):
         since = _wall(getattr(manager, "grant_first_rejected_at", None) or getattr(manager, "grant_rejected_at", None),
                       now)
-        detail = "PSA refused the login. Nothing new comes from the car before a new login."
+        detail = "PSA refused the login. Nothing new comes from the car and no command can be sent before a new login."
         if state == LOGIN_SERVER_DOWN:
             detail += " Log in again once PSA can be reached."
         return Row("login", "Login", ERROR, "Refused", detail, since, "since")
@@ -156,19 +157,82 @@ def _login_server_row(myp) -> Row:
     return Row("login_server", title, UNKNOWN, "Not asked yet", "No answer since the start.")
 
 
-def _api_row(health: dict, login: str) -> Row:
+@dataclass
+class Causes:
+    """Why commands or new data can't come, the same for every row and the sentence on top."""
+    refused: bool = False  # PSA refused the login: it answers, but nothing is asked for before a new login
+    login_down: bool = False  # the login server can't be reached: no token can be renewed
+    api_outage: Optional[str] = None  # the vehicle data API doesn't answer: "HTTP 503", "no answer (network)"
+    api_error: Optional[str] = None  # it answers with an error, e.g. "HTTP 400"
+    rate_limited: bool = False
+    auto_stop: bool = False  # the automatic charge stop is set for a car
+    login_unknown: bool = False  # PSA didn't answer a login since the start
+
+    @property
+    def psa_down(self) -> bool:
+        return self.login_down or self.api_outage is not None
+
+    def no_data_text(self) -> Optional[str]:
+        """Why nothing new comes from the car, None if nothing stops it."""
+        if self.refused:
+            return "PSA refused the login: nothing new is asked for before a new login."
+        if self.login_down:
+            return "The login server of PSA can't be reached, so no new data can be asked for."
+        if self.api_outage:
+            return f"The vehicle data API of PSA doesn't answer ({self.api_outage})."
+        if self.api_error:
+            return f"PSA answers the data requests with an error ({self.api_error})."
+        if self.rate_limited:
+            return "PSA asked psacc to slow down, it waits on its own."
+        return None
+
+
+def _causes(controller, myp, health: dict, login: str) -> Causes:
+    manager = getattr(myp, "manager", None)
+    vehicles = health.get("vehicles") or []
+    causes = Causes(refused=getattr(manager, "needs_login", False) is True,
+                    login_down=isinstance(getattr(manager, "login_server_down_since", None), datetime)
+                    or login in (LOGIN_SERVER_DOWN, LOGIN_TEMPORARY),
+                    rate_limited=bool((health.get("rate_limit") or {}).get("active")),
+                    login_unknown=login == LOGIN_UNKNOWN)
+    for vehicle in vehicles:
+        error = vehicle.get("last_error")
+        if not error or error == "authentication" or error == "http_429":
+            continue
+        if _outage_error(error) and vehicle.get("status_outdated"):
+            causes.api_outage = causes.api_outage or _error_text(error)
+        elif not _outage_error(error) and vehicle.get("status_outdated"):
+            causes.api_error = causes.api_error or _error_text(error)
+    for car in getattr(myp, "vehicles_list", None) or []:
+        try:
+            if controller.chc.get(car.vin).auto_stop_on() is True:
+                causes.auto_stop = True
+        except Exception:  # pylint: disable=broad-except
+            pass
+    return causes
+
+
+def _api_row(health: dict, causes: Causes) -> Row:
+    # pylint: disable=too-many-return-statements
     title = "Vehicle data API"
     vehicles = health.get("vehicles")
     if vehicles is None:
         return Row("api", title, UNKNOWN, "Unknown", "No PSA account set up yet.")
     if not vehicles:
         return Row("api", title, UNKNOWN, "No car", "The account has no car.")
-    if all(vehicle.get("last_status_attempt") is None for vehicle in vehicles):
-        return Row("api", title, UNKNOWN, "Not asked yet", "No request since the start.")
     successes = [_date(vehicle.get("last_status_success")) for vehicle in vehicles]
     last_success = max((date for date in successes if date), default=None)
     failing = [vehicle for vehicle in vehicles if vehicle.get("last_error")]
-    if (health.get("rate_limit") or {}).get("active"):
+    since = _date(failing[0].get("status_failing_since")) if failing else None
+    if causes.refused:
+        # whatever it answered before: nothing is asked for now
+        detail = "PSA refused the login, so the data isn't asked for."
+        if last_success:
+            detail += f" Last good answer {status_text.format_updated(last_success)}."
+        return Row("api", title, ERROR, "Not asked", detail, since, "since")
+    if all(vehicle.get("last_status_attempt") is None for vehicle in vehicles):
+        return Row("api", title, UNKNOWN, "Not asked yet", "No request since the start.")
+    if causes.rate_limited:
         wait = (health.get("rate_limit") or {}).get("retry_in_seconds") or 0
         wait_text = f", {round(wait / 60)} min" if wait >= 60 else ""
         return Row("api", title, WARN, "Slowed down",
@@ -180,106 +244,150 @@ def _api_row(health: dict, login: str) -> Row:
             return Row("api", title, WARN, "No recent answer", "The last good answer is old.", last_success,
                        "last good answer")
         return Row("api", title, OK, "Answers", "No error.", last_success, "last good answer")
-    vehicle = failing[0]
-    error = vehicle.get("last_error")
-    since = _date(vehicle.get("status_failing_since"))
+    error = failing[0].get("last_error")
     if error == "authentication":
-        return Row("api", title, WARN if login == LOGIN_TEMPORARY else ERROR, "Not asked",
-                   "Needs a valid login first.", since, "since")
+        return Row("api", title, WARN, "Not asked",
+                   "No valid access token: the login server of PSA can't be reached to renew it. psacc tries again "
+                   "on its own.", since, "since")
     detail = f"Last error: {_error_text(error)}."
     if last_success:
         detail += f" Last good answer {status_text.format_updated(last_success)}."
-    if vehicle.get("status_outdated"):
+    if failing[0].get("status_outdated"):
         return Row("api", title, ERROR, "Not answering",
                    detail + (" On the side of PSA, psacc tries again on its own." if _outage_error(error) else ""),
                    since, "since")
     return Row("api", title, WARN, "Errors", detail + " psacc tries again on its own.", since, "since")
 
 
-def _mqtt_row(controller, health: dict) -> Row:
-    # the same states as the settings page
+def _remote_token_valid_until(remote) -> Optional[datetime]:
+    """Until when the remote token renewed last is probably valid, None if it was never renewed since the start."""
+    renewed = [date for date in (getattr(getattr(remote, "remoteCredentials", None), "last_update", None),
+                                 getattr(remote, "remote_token_last_update", None)) if isinstance(date, datetime)]
+    if not renewed:
+        return None
+    last = max(date if date.tzinfo else date.astimezone() for date in renewed)
+    return last + timedelta(seconds=MQTT_TOKEN_TTL)
+
+
+def _mqtt_row(controller, health: dict, causes: Causes, now: datetime) -> Row:
+    """Whether commands can be sent: the connection to the broker alone doesn't say it, the remote token has to be
+    renewed too, which needs the login and the login server of PSA."""
+    # pylint: disable=too-many-return-statements
     title = "Commands over MQTT"
-    state = settings.remote_state()
+    state = settings.remote_state()  # the same states as the settings page
     if state == settings.REMOTE_OFF:
         return Row("mqtt", title, OFF, "Off", "Remote control is turned off: psacc only reads the car. No error.")
     if state == settings.REMOTE_SETUP:
         return Row("mqtt", title, OFF, "Not set up", "Commands need the SMS code setup on the settings page.")
     last_connect = _date(health.get("last_connect"))
-    if state == settings.REMOTE_OK:
-        return Row("mqtt", title, OK, "Connected", "Commands reach the car.", last_connect, "connected")
+    connected = health.get("mqtt_connected") is True
+    link = "Connected to the broker, but" if connected else "Not connected to the broker, and"
+    when = (last_connect, "connected" if connected else "last connected")
+    auto_stop = " The automatic charge stop can't work either." if causes.auto_stop else ""
+    if causes.refused:
+        return Row("mqtt", title, ERROR, "Can't send",
+                   f"{link} PSA refused the login: commands can't be sent until you log in again.{auto_stop}", *when)
+    remote = getattr(getattr(controller, "myp", None), "remote_client", None)
+    if causes.login_down:
+        valid_until = _remote_token_valid_until(remote)
+        if valid_until is not None and valid_until > now:
+            return Row("mqtt", title, WARN, "Uncertain",
+                       f"{link} the login server of PSA can't be reached, so the remote token can't be renewed. "
+                       f"Commands work only if the last one is really still valid (it lasts about "
+                       f"{MQTT_TOKEN_TTL // 60} min, so until {status_text.format_updated(valid_until)} at most); "
+                       f"otherwise they can't be sent right now."
+                       + (" The automatic charge stop depends on it too." if causes.auto_stop else ""), *when)
+        return Row("mqtt", title, WARN, "Can't send now",
+                   f"{link} the login server of PSA can't be reached, so the remote token can't be renewed: commands "
+                   f"can't be sent right now. psacc tries again on its own.{auto_stop}", *when)
     if state == settings.REMOTE_PAUSED:
-        return Row("mqtt", title, WARN, "Paused", "PSA slowed down the remote token, psacc tries again on its own.",
-                   last_connect, "last connected")
+        return Row("mqtt", title, WARN, "Paused",
+                   f"PSA slowed down the remote token, psacc tries again on its own.{auto_stop}", *when)
     failures = health.get("consecutive_auth_failures") or 0
     if failures:
         return Row("mqtt", title, ERROR, "Refused",
-                   f"The broker refused the remote login {failures} times in a row. See the settings page.",
+                   f"The broker refused the remote login {failures} times in a row. See the settings page.{auto_stop}",
                    last_connect, "last connected")
-    token_error = getattr(getattr(controller.myp, "remote_client", None), "token_error", None)
+    token_error = getattr(remote, "token_error", None)
     if token_error:
-        return Row("mqtt", title, WARN, "Token not renewed", settings.TOKEN_ERROR_TEXT.get(token_error, ""),
-                   last_connect, "last connected")
+        return Row("mqtt", title, WARN, "Can't send now",
+                   settings.TOKEN_ERROR_TEXT.get(token_error, "The remote token can't be renewed.") + auto_stop, *when)
+    if state == settings.REMOTE_OK and causes.login_unknown:
+        return Row("mqtt", title, UNKNOWN, "Not checked yet",
+                   "Connected to the broker. Whether the remote token can be renewed is known after the first answer "
+                   "of PSA since the start.", last_connect, "connected")
+    if state == settings.REMOTE_OK:
+        return Row("mqtt", title, OK, "Ready", "Connected to the broker, the remote token is renewed: commands "
+                   "reach the car.", last_connect, "connected")
     if last_connect is None:
         return Row("mqtt", title, UNKNOWN, "Connecting", "Not connected yet since the start.")
-    return Row("mqtt", title, WARN, "Disconnected", "Reconnects on its own.", last_connect, "last connected")
+    return Row("mqtt", title, WARN, "Disconnected", f"Reconnects on its own.{auto_stop}", last_connect,
+               "last connected")
 
 
-def _car_rows(myp, health: dict, now: datetime) -> List[Row]:
+def _car_title(car, index: int, count: int) -> str:
+    return car.label if getattr(car, "label", None) else ("Car" if count == 1 else f"Car {index + 1}")
+
+
+def _updated(car) -> Optional[datetime]:
+    try:
+        updated = status_updated_at(car.status) if car.status is not None else None
+    except AttributeError:
+        return None
+    if isinstance(updated, datetime) and updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    return updated if isinstance(updated, datetime) else None
+
+
+def _car_rows(myp, health: dict, causes: Causes, now: datetime) -> List[Row]:
     rows = []
     cars = list(getattr(myp, "vehicles_list", None) or [])
     supply = health.get("vehicles") or []
     for index, car in enumerate(cars):
-        title = car.label if getattr(car, "label", None) else ("Car" if len(cars) == 1 else f"Car {index + 1}")
+        key, title = f"car{index}", _car_title(car, index, len(cars))
         vehicle = supply[index] if index < len(supply) else {}
-        updated = None
-        try:
-            updated = status_updated_at(car.status) if car.status is not None else None
-        except AttributeError:
-            updated = None
-        if isinstance(updated, datetime) and updated.tzinfo is None:
-            updated = updated.replace(tzinfo=timezone.utc)
+        updated = _updated(car)
         if updated is None:
-            rows.append(Row(f"car{index}", title, UNKNOWN, "No report yet", "Nothing received from the car yet."))
+            rows.append(Row(key, title, UNKNOWN, "No report yet",
+                            causes.no_data_text() or "Nothing received from the car yet."))
             continue
-        if vehicle.get("last_status_attempt") is None:
-            rows.append(Row(f"car{index}", title, UNKNOWN, "Not asked yet",
-                            "The report kept from before the start.", updated, "last report"))
+        if vehicle.get("last_status_attempt") is None and not causes.refused:
+            rows.append(Row(key, title, UNKNOWN, "Not asked yet", "The report kept from before the start.", updated,
+                            "last report"))
             continue
-        if vehicle.get("last_error"):
-            rows.append(Row(f"car{index}", title, WARN, "No new report",
-                            "Nothing new comes while PSA doesn't answer.", updated, "last report"))
+        cause = causes.no_data_text()
+        if causes.refused or vehicle.get("last_error") or (cause and not causes.rate_limited):
+            rows.append(Row(key, title, WARN, "No new report", cause or "Its last status request failed.", updated,
+                            "last report"))
         elif now - updated > ASLEEP_AFTER:
-            rows.append(Row(f"car{index}", title, OK, "Probably asleep",
+            rows.append(Row(key, title, OK, "Probably asleep",
                             "The API answers, the car just has nothing new: parked and asleep. No error.",
                             updated, "last report"))
         else:
-            rows.append(Row(f"car{index}", title, OK, "Reporting", "", updated, "last report"))
+            rows.append(Row(key, title, OK, "Reporting", "", updated, "last report"))
     return rows
 
 
-def _sentence(rows: dict, login: str):
-    """The sentence on top: the overall state and what to do, from the worst row."""
-    login_server, api, mqtt = rows["login_server"], rows["api"], rows["mqtt"]
-    psa_down = login_server.level == ERROR or (api.level == ERROR and api.state == "Not answering"
-                                               and "side of PSA" in api.detail)
+def _sentence(rows: dict, login: str, causes: Causes):
+    """The sentence on top: the overall state and what to do, from the causes and the worst row."""
     if login == LOGIN_NONE:
         return ERROR, "psacc isn't set up yet. Log in.", ("Log in", SETTINGS)
-    if rows["login"].level == ERROR:
+    if causes.refused:
         # the link says what to do, the sentence why
-        if psa_down:
+        if causes.psa_down:
             return ERROR, "PSA refused the login, and PSA can't be reached right now.", \
                 ("Log in again once it's back", SETTINGS)
         return ERROR, "PSA refused the login.", LOG_IN
-    if psa_down:
+    if causes.psa_down:
         return WARN, "psacc is running, but PSA can't be reached right now. Nothing to do here.", None
-    if api.level == ERROR:
+    if rows["api"].level == ERROR:
         return ERROR, "psacc is running, but PSA doesn't send the car's data. Nothing to do here, it tries again.", \
             None
-    if mqtt.level == ERROR:
+    if rows["mqtt"].level == ERROR:
         return ERROR, "Reading the car works, but commands don't reach it. Check remote control.", \
             ("Settings", SETTINGS)
     worst = max((row.level for row in rows.values()), key=RANK.get)
-    if worst == WARN:
+    if worst in (WARN, ERROR):
         return WARN, "psacc is running, with a passing problem below. Nothing to do here.", None
     if worst == UNKNOWN:
         return UNKNOWN, "psacc just started and waits for the first answers of PSA.", None
@@ -292,12 +400,14 @@ def build(controller, now: Optional[datetime] = None) -> Overview:
     myp = getattr(controller, "myp", None)
     health, _ = controller_health(controller)
     login = login_state(getattr(myp, "manager", None))
+    causes = _causes(controller, myp, health if myp is not None else {}, login)
     rows = {
         "psacc": _psacc_row(myp, health),
         "login": _login_row(myp, login, now),
         "login_server": _login_server_row(myp),
-        "api": _api_row(health if myp is not None else {}, login),
-        "mqtt": _mqtt_row(controller, health),
+        "api": _api_row(health if myp is not None else {}, causes),
+        "mqtt": _mqtt_row(controller, health, causes, now),
     }
-    level, sentence, action = _sentence(rows, login)
-    return Overview(level, sentence, action, list(rows.values()) + _car_rows(myp, health, now))
+    cars = _car_rows(myp, health, causes, now)
+    level, sentence, action = _sentence({**rows, **{row.key: row for row in cars}}, login, causes)
+    return Overview(level, sentence, action, list(rows.values()) + cars)

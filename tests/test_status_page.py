@@ -58,15 +58,26 @@ class Setup:
         self.client.vehicles_list = Cars([self.car])
         self.client.remote_client = get_remote()
         self.client._next_refresh_at = None
-        self.controller = SimpleNamespace(myp=self.client, remote_control=remote_control, is_good=True)
+        self.controller = SimpleNamespace(myp=self.client, remote_control=remote_control, is_good=True, chc={})
 
     def login_ok(self):
         self.manager._process_token_response({"access_token": ACCESS_TOKEN, "refresh_token": REFRESH_TOKEN}, False)
         return self
 
     def login_server_fails(self, error=None):
-        with patch.object(self.manager, "_refresh_token", side_effect=error or outage()):
+        with patch.object(self.manager, "_refresh_token", side_effect=error or outage()), \
+                patch("psa_car_controller.psa.oauth.time.sleep"):
+            self.manager._failed_refreshes, self.manager._refresh_retry_at = 0, None
             refresh(self.manager)
+        return self
+
+    def remote_token_renewed(self, minutes_ago):
+        self.client.remote_client.remoteCredentials.last_update = None
+        self.client.remote_client.remote_token_last_update = datetime.now() - timedelta(minutes=minutes_ago)
+        return self
+
+    def auto_stop(self):
+        self.controller.chc = {VIN: SimpleNamespace(auto_stop_on=lambda: True)}
         return self
 
     def refuse_login(self):
@@ -123,7 +134,7 @@ class TestStates(StatusPageTest):
         self.assertEqual(("ok", "Valid"), (rows["login"].level, rows["login"].state))
         self.assertEqual(("ok", "Reachable"), (rows["login_server"].level, rows["login_server"].state))
         self.assertEqual(("ok", "Answers"), (rows["api"].level, rows["api"].state))
-        self.assertEqual(("ok", "Connected"), (rows["mqtt"].level, rows["mqtt"].state))
+        self.assertEqual(("ok", "Ready"), (rows["mqtt"].level, rows["mqtt"].state))
         self.assertEqual(("ok", "Reporting"), (rows["car0"].level, rows["car0"].state))
         self.assertIsNotNone(rows["psacc"].when)  # last poll
 
@@ -225,6 +236,129 @@ class TestStates(StatusPageTest):
         setup.client._rest_retry_at = 10 ** 12
         overview = self.build(setup)
         self.assertEqual(("warn", "Slowed down"), (overview.level, self.rows(overview)["api"].state))
+
+
+class TestNoContradiction(StatusPageTest):
+    """The rows and the sentence on top name the same cause, in every combination of login, login server, API and
+    MQTT: no green commands that can't be sent, no "PSA doesn't answer" when it refused the login."""
+
+    LOGINS = ("valid", "refused", "server_down", "network", "refused_and_down", "unknown")
+    APIS = ("ok", "outage", "error_4xx", "no_login", "not_asked")
+    REMOTES = ("ready", "disconnected", "off")
+
+    @staticmethod
+    def make(login, api, remote, auto_stop):  # pylint: disable=too-many-branches
+        setup = Setup(remote_control=remote != "off", car_age=timedelta(hours=3))
+        if login != "unknown":
+            setup.login_ok()
+        if login in ("refused", "refused_and_down"):
+            setup.refuse_login()
+        if login == "refused_and_down":
+            setup.manager.grant_rejected_at -= 3600
+        if login in ("server_down", "refused_and_down"):
+            setup.login_server_fails()
+        if login == "network":
+            setup.login_server_fails(RequestException("down"))
+        if api == "ok":
+            setup.api_ok()
+        elif api == "outage":
+            setup.api_fails("http_503")
+        elif api == "error_4xx":
+            setup.api_fails("http_400")
+        elif api == "no_login":
+            setup.api_fails("authentication", 1)
+        if remote == "disconnected":
+            setup.client.remote_client = get_remote(connected=False, failures=0)
+            setup.client.remote_client.mqtt_last_connect = datetime.now(timezone.utc) - timedelta(hours=2)
+        elif remote == "off":
+            setup.client.remote_client = None
+        if auto_stop:
+            setup.auto_stop()
+        return setup
+
+    def check(self, login, api, remote, auto_stop):  # pylint: disable=too-many-branches,too-many-statements
+        overview = self.build(self.make(login, api, remote, auto_stop))
+        rows = self.rows(overview)
+        mqtt, car, api_row = rows["mqtt"], rows["car0"], rows["api"]
+        refused = login in ("refused", "refused_and_down")
+        down = login in ("server_down", "network", "refused_and_down")
+        details = " ".join(row.detail for row in overview.rows)
+        if mqtt.level == "ok":
+            self.assertEqual(("valid", "ready"), (login, remote))
+            self.assertNotIn(api, ())
+        if remote != "off":
+            if refused:
+                self.assertEqual(("error", "Can't send"), (mqtt.level, mqtt.state))
+                self.assertIn("until you log in again", mqtt.detail)
+            elif down:
+                self.assertNotEqual("ok", mqtt.level)
+                self.assertIn("can't be sent right now", mqtt.detail)
+            if auto_stop and mqtt.state in ("Can't send", "Can't send now", "Uncertain"):
+                self.assertIn("automatic charge stop", mqtt.detail)
+            if not auto_stop:
+                self.assertNotIn("automatic charge stop", mqtt.detail)
+        else:
+            self.assertEqual("off", mqtt.level)
+        if refused:
+            self.assertTrue(overview.sentence.startswith("PSA refused the login"))
+            self.assertEqual("/config", overview.action[1])
+            self.assertEqual(("error", "Not asked"), (api_row.level, api_row.state))
+            self.assertEqual("No new report", car.state)
+            self.assertIn("refused the login", car.detail)
+            self.assertNotIn("doesn't answer", details)
+            self.assertNotIn("Nothing to do here", overview.sentence)
+        else:
+            self.assertNotIn("refused", details + overview.sentence)
+        if down:
+            self.assertIn("can't be reached", overview.sentence)
+            self.assertEqual("Not reachable", rows["login_server"].state)
+        else:
+            self.assertIn(rows["login_server"].state, ("Reachable", "Not asked yet"))
+        if "doesn't answer" in car.detail:
+            self.assertEqual("outage", api)
+        if car.state in ("Probably asleep", "Reporting"):
+            self.assertFalse(refused or down)
+            self.assertEqual("ok", api_row.level)
+        if overview.level == "ok":
+            self.assertTrue(all(row.level in ("ok", "off") for row in overview.rows))
+            self.assertEqual("Everything works.", overview.sentence)
+        if overview.sentence == "Everything works.":
+            self.assertEqual("ok", overview.level)
+
+    def test_every_combination(self):
+        for login in self.LOGINS:
+            for api in self.APIS:
+                for remote in self.REMOTES:
+                    for auto_stop in (False, True):
+                        with self.subTest(login=login, api=api, remote=remote, auto_stop=auto_stop):
+                            self.check(login, api, remote, auto_stop)
+
+    def test_commands_while_the_login_server_is_down(self):
+        setup = self.make("server_down", "outage", "ready", True).remote_token_renewed(5)
+        mqtt = self.rows(self.build(setup))["mqtt"]
+        self.assertEqual(("warn", "Uncertain"), (mqtt.level, mqtt.state))
+        self.assertIn("only if the last one is really still valid", mqtt.detail)
+        self.assertIn("otherwise they can't be sent right now", mqtt.detail)
+        self.assertIn("automatic charge stop", mqtt.detail)
+        self.assertIn("Connected to the broker", mqtt.detail)
+        setup.remote_token_renewed(60)
+        mqtt = self.rows(self.build(setup))["mqtt"]
+        self.assertEqual(("warn", "Can't send now"), (mqtt.level, mqtt.state))
+
+    def test_commands_with_a_refused_login_while_connected(self):
+        mqtt = self.rows(self.build(self.make("refused", "no_login", "ready", True)))["mqtt"]
+        self.assertEqual(("error", "Can't send"), (mqtt.level, mqtt.state))
+        self.assertTrue(mqtt.detail.startswith("Connected to the broker, but PSA refused the login"))
+        self.assertIn("automatic charge stop can't work", mqtt.detail)
+
+    def test_the_car_names_the_cause(self):
+        cases = {("refused", "no_login"): "PSA refused the login",
+                 ("server_down", "no_login"): "login server of PSA can't be reached",
+                 ("valid", "outage"): "vehicle data API of PSA doesn't answer (HTTP 503)",
+                 ("valid", "error_4xx"): "answers the data requests with an error (HTTP 400)"}
+        for (login, api), cause in cases.items():
+            with self.subTest(login=login, api=api):
+                self.assertIn(cause, self.rows(self.build(self.make(login, api, "ready", False)))["car0"].detail)
 
 
 class TestPage(StatusPageTest):
