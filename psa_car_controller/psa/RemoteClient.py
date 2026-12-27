@@ -608,8 +608,10 @@ class RemoteClient:
     def publish(self, mqtt_request: MQTTRequest) -> bool:
         if not self._refresh_remote_token():
             logger.error("Can't publish %s: remote token refresh failed", mqtt_request.topic)
+            # the same one again while PSA is down (a wake-up at every refresh of a charge): counted on its row
             events.record(events.COMMAND, "%s: not sent, the remote token can't be refreshed",
-                          describe_request(mqtt_request), vin=mqtt_request.vin, level=logging.ERROR)
+                          describe_request(mqtt_request), vin=mqtt_request.vin, level=logging.ERROR,
+                          same_as=("not sent, no remote token", mqtt_request.topic))
             return False
         message = mqtt_request.get_message_to_json(self.remoteCredentials.access_token)
         logger.debug("mqtt publish: %s %s", mqtt_request.topic, message)
@@ -798,8 +800,19 @@ class RemoteClient:
         logger.info(msg)
         return self.publish(msg)
 
+    def login_missing(self) -> bool:
+        """PSA refused the login: no command reaches the car before a new one. The retries of the login are left
+        to the status requests, which wake-ups follow again from the first good answer."""
+        return self.manager.needs_login is True
+
     def wakeup(self, vin):
         """Ask the car to send its state; raises RateLimitException past WAKEUP_LIMIT per WAKEUP_PERIOD."""
+        if self.login_missing():
+            # a charge asks for one at every refresh: one row of the activity, counted, not one per refresh
+            logger.debug("Wake-up of %s not sent: no valid login", vin)
+            events.record(events.COMMAND, "Wake-up: not sent, there is no valid login with PSA", vin=vin,
+                          level=logging.WARNING, same_as="wakeup without login")
+            return False
         token = wakeup_limiter.acquire(vin)
         logger.info("ask wakeup to %s", vin)
         msg = self.mqtt_request(vin, {"action": "state"}, "/VehCharge/state")

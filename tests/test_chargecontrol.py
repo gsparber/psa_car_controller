@@ -49,6 +49,10 @@ class TestChargeControl(unittest.TestCase):
             return expectations["stopped_charge"] and expectations["postponed_charge"]
 
         class MockClient:
+            @staticmethod
+            def login_missing():
+                return False
+
             def charge_now(self, vin, now):
                 logging.getLogger().info(f"charge_now({vin}, {now})")
                 state["charging"] = now

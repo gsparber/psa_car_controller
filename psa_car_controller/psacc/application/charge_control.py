@@ -111,6 +111,8 @@ class ChargeControl:
         self._would_stop_noted = False
         # the warning that the level of the charge is too old to decide from was given, once per time it is
         self._too_old_warned = False
+        # the warning that the stop can't work without a login was given, once per time there is none
+        self._no_login_warned = False
 
     def set_estimate(self, estimate, stop_margin=0):
         """estimate: stop when the level estimated between two reports reaches the limit. Without it, stop_margin %
@@ -512,6 +514,7 @@ class ChargeControl:
                 self._watch(status, level, estimated, hit_threshold, outdated or stale)
                 return
             if status == INPROGRESS:
+                self._warn_if_no_login()
                 self.force_update(vehicle_status, outdated, stale)
                 sent = self._control_limit(level, estimated, hit_threshold, outdated or stale)
                 if self._next_stop_hour is not None and not sent:
@@ -542,6 +545,20 @@ class ChargeControl:
             logger.exception("Probably can't retrieve all information from API:")
         except BaseException:
             logger.exception("Charge control:")
+
+    def _warn_if_no_login(self):
+        """A charge to control while PSA refused the login: neither a wake-up nor a stop can be sent. Said once, as
+        a warning, until the login works again."""
+        if self.psacc.remote_client.login_missing() is not True:
+            self._no_login_warned = False
+            return
+        if self._no_login_warned or (self.percentage_threshold >= 100 and self._next_stop_hour is None):
+            return
+        self._no_login_warned = True
+        logger.warning("The automatic stop of %s can't work: there is no valid login", self.vin)
+        events.record(events.CHARGE_CONTROL, "The automatic stop can't work: there is no valid login with PSA, so "
+                      "the car can't be woken up nor its charge stopped. Log in again from the settings page",
+                      vin=self.vin, level=logging.WARNING)
 
     def _warn_if_too_old(self, vehicle_status, too_old, outdated, level):
         """A charge whose level is too old to decide the stop from: said once, as a warning, until a new level
@@ -667,7 +684,7 @@ class ChargeControl:
         chd.pop("psacc")
         chd.pop("_last_wakeup")
         for name in ("_last_stop_at", "_level_points", "_speed_factor", "_speed_factor_source", "_state",
-                     "_would_stop_noted", "_too_old_warned"):
+                     "_would_stop_noted", "_too_old_warned", "_no_login_warned"):
             chd.pop(name, None)
         chd["auto_stop"] = self.get_state()
         return chd
