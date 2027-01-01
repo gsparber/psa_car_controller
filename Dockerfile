@@ -1,7 +1,7 @@
 ARG DEBIAN_FRONTEND=noninteractive
 # Python of the image and CI (python-version in .github/workflows), change them together. Everything else comes
 # from PyPI in the versions of poetry.lock: there are wheels for amd64 and arm64, armv7 isn't built anymore.
-FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS builder
 ARG DEBIAN_FRONTEND
 # pyyaml and mutf8 have no wheels for this Python yet
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
@@ -18,7 +18,7 @@ RUN python3 lock_constraints.py poetry.lock > constraints.txt && \
             "$site"/pyee-*.dist-info "$site"/greenlet "$site"/greenlet-*.dist-info; \
     fi
 
-FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 ARG DEBIAN_FRONTEND
 # false: no Chromium and no playwright (the -slim images), for small machines such as a Raspberry Pi. The login
 # then goes through a login worker or the manual link, see docs/login_worker.md
